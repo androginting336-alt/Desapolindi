@@ -1,0 +1,659 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>GEO PLAN – Sei Mencirim</title>
+<meta name="description" content="GEO PLAN: game simulasi geografi 3D bergaya low-poly. Kelola miniatur Desa Sei Mencirim (DATA SIMULASI).">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%98%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<style>
+:root{--bg:#bfe3f5;--pn:rgba(255,255,255,.93);--tx:#1f2d3a;--mu:#5d6d7a;--ac:#2f8f5b;--bd:#d5dde3;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b2a38;--pn:rgba(28,38,48,.94);--tx:#e8eef3;--mu:#9fb0bd;--bd:#3a4a58}}
+:root[data-theme="dark"]{--bg:#1b2a38;--pn:rgba(28,38,48,.94);--tx:#e8eef3;--mu:#9fb0bd;--bd:#3a4a58}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--tx);font:13px system-ui,Segoe UI,Arial,sans-serif}
+canvas{display:block;position:absolute;inset:0}
+.pn{position:absolute;background:var(--pn);border:1px solid var(--bd);border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.15)}
+#top{top:8px;left:8px;right:8px;display:flex;gap:10px;align-items:center;padding:6px 12px;flex-wrap:wrap}
+#top b{font-size:15px}.tag{background:#f0b429;color:#3a2a00;border-radius:6px;padding:1px 6px;font-size:10px;font-weight:700}
+button{background:var(--bd);color:var(--tx);border:0;border-radius:8px;padding:5px 9px;cursor:pointer;font:inherit}
+button:hover{filter:brightness(.93)}button.on{background:var(--ac);color:#fff}
+#left{top:64px;left:8px;padding:6px;display:flex;flex-direction:column;gap:3px;max-height:calc(100% - 80px);overflow:auto}
+#left button{text-align:left;white-space:nowrap;min-width:150px}#left small{color:var(--mu)}#left .on small{color:#dff}
+#right{top:64px;right:8px;width:250px;padding:10px;max-height:calc(100% - 80px);overflow:auto}
+#right h4{margin:8px 0 4px;font-size:12px;text-transform:uppercase;color:var(--mu);letter-spacing:.04em}
+.row{display:flex;justify-content:space-between;padding:1px 0}.bar{height:7px;border-radius:4px;background:var(--bd);overflow:hidden;margin:2px 0 5px}.bar i{display:block;height:100%}
+#info{left:50%;transform:translateX(-50%);bottom:12px;padding:7px 14px;max-width:70%}
+#toast{position:absolute;top:70px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:4px;align-items:center;pointer-events:none}
+#toast div{background:#1f2d3a;color:#fff;padding:6px 12px;border-radius:8px;font-size:12px}
+.m{opacity:.55}.m.d{opacity:1;color:var(--ac);font-weight:600}
+@media(max-width:800px){#right{display:none}}
+</style></head><body>
+<div id="top" class="pn"><b>🏘️ GEO PLAN</b><span>Desa Sei Mencirim, Sunggal, Deli Serdang</span><span class="tag">DATA SIMULASI</span>
+<span style="flex:1"></span><span>💰 <b id="bud"></b></span><span id="date"></span>
+<button id="pp">⏸</button><button data-s="1" class="sp on">1x</button><button data-s="2" class="sp">2x</button><button data-s="4" class="sp">4x</button>
+<button id="sv">💾 Simpan</button><button id="ld">📂 Muat</button><button id="rs">↺ Kota Awal</button></div>
+<div id="left" class="pn"></div>
+<div id="right" class="pn"></div>
+<div id="info" class="pn">Arahkan kursor ke peta. Klik kiri = bangun, klik kanan + geser = putar, Shift + geser = geser peta, roda = zoom.</div>
+<div id="toast"></div>
+<script src="./vendor/three.min.js"></script>
+<script>
+const N=56,CELL_HA=0.0625;
+const D={
+road:{n:'Jalan / Gang',e:'🛣️',c:10,up:.05},
+house:{n:'Rumah',e:'🏠',c:60,cap:4,env:-.15,up:.2},
+shop:{n:'Warung / Ruko',e:'🏪',c:90,jobs:3,inc:5,env:-.1,up:1},
+market:{n:'Pasar Tradisional',e:'🧺',c:300,jobs:14,inc:25,env:-.2,up:4},
+balai:{n:'Balai / Kantor Desa',e:'🏛️',c:250,jobs:4,up:3,svc:'gov'},
+masjid:{n:'Masjid',e:'🕌',c:200,up:2,svc:'rel'},
+school:{n:'Sekolah',e:'🏫',c:300,jobs:6,up:4,svc:'edu'},
+posyandu:{n:'Posyandu / Pustu',e:'🏥',c:150,jobs:2,up:3,svc:'health'},
+sawah:{n:'Sawah',e:'🌾',c:60,jobs:2,inc:3,env:.05,up:.2},
+kebun:{n:'Kebun Sawit / Karet',e:'🌴',c:80,jobs:2,inc:4,env:.1,up:.4},
+tree:{n:'Pohon Tropis',e:'🌳',c:10,env:.4,up:0},
+park:{n:'Lapangan / Taman',e:'⚽',c:70,env:.5,up:.5}};
+const hs=(i,j,k=0)=>{const x=Math.sin(i*127.1+j*311.7+k*74.7)*43758.5453;return x-Math.floor(x)};
+// ---------- scene
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;document.body.prepend(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0xa9d8f0);
+const cam=new THREE.PerspectiveCamera(45,1,.1,300);
+S.add(new THREE.HemisphereLight(0xffffff,0x8aa07a,.75));
+const sun=new THREE.DirectionalLight(0xfff2d6,.8);sun.position.set(N/2+34,50,N/2+14);sun.target.position.set(N/2,0,N/2);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-44,right:44,top:44,bottom:-44,near:1,far:200});sun.shadow.mapSize.set(2048,2048);S.add(sun,sun.target);
+const mats={},geos={};
+const mat=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c,flatShading:true}));
+function bx(g,w,h,d,c,x,y,z,ry=0){const k=w+'_'+h+'_'+d;const m=new THREE.Mesh(geos[k]||(geos[k]=new THREE.BoxGeometry(w,h,d)),mat(c));m.position.set(x,y,z);m.rotation.y=ry;m.castShadow=m.receiveShadow=true;g.add(m);return m}
+function cn(g,r,h,seg,c,x,y,z,ry=0){const m=new THREE.Mesh(new THREE.ConeGeometry(r,h,seg),mat(c));m.position.set(x,y,z);m.rotation.y=ry;m.castShadow=true;g.add(m)}
+function cy(g,r,h,c,x,y,z){const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,8),mat(c));m.position.set(x,y,z);m.castShadow=true;g.add(m)}
+function sp(g,r,c,x,y,z,sy=1){const m=new THREE.Mesh(new THREE.SphereGeometry(r,8,6),mat(c));m.position.set(x,y,z);m.scale.y=sy;m.castShadow=true;g.add(m)}
+const base=new THREE.Group();S.add(base);
+bx(base,N+.6,1,N+.6,0x8a6a4a,N/2,-.5,N/2);
+const sea=new THREE.Mesh(new THREE.CircleGeometry(120,40),mat(0x8ec9ec));sea.rotation.x=-Math.PI/2;sea.position.set(N/2,-1.05,N/2);S.add(sea);
+// ---------- state
+let G,W,M,budget,day,pop,speed=1,tool='select',roadCells=[],cnt={},stat={},B0={},done=[];
+const wmat=new THREE.MeshLambertMaterial({color:0x4aa8e0});
+let ground,water;
+function initGrid(){G=[];W=[];M=[];for(let i=0;i<N;i++){G.push(Array(N).fill(null));W.push(Array(N).fill(false));M.push(Array(N).fill(null))}
+ for(let j=0;j<N;j++){const cx=Math.round(8+2.5*Math.sin(j*.35));W[cx][j]=W[cx+1][j]=true}}
+function buildGround(){if(ground){S.remove(ground,water)}
+ const land=[],wat=[];for(let i=0;i<N;i++)for(let j=0;j<N;j++)(W[i][j]?wat:land).push([i,j]);
+ ground=new THREE.InstancedMesh(new THREE.BoxGeometry(1,.2,1),new THREE.MeshLambertMaterial({color:0xffffff}),land.length);
+ const m=new THREE.Matrix4(),c=new THREE.Color();land.forEach(([i,j],n)=>{m.makeTranslation(i+.5,.1,j+.5);ground.setMatrixAt(n,m);c.setHSL(.27+hs(i,j)*.04,.5,.5+hs(j,i)*.06);ground.setColorAt(n,c)});ground.receiveShadow=true;
+ water=new THREE.InstancedMesh(new THREE.BoxGeometry(1,.12,1),wmat,wat.length);wat.forEach(([i,j],n)=>{m.makeTranslation(i+.5,.06,j+.5);water.setMatrixAt(n,m)});S.add(ground,water)}
+// ---------- builders
+const WALL=[0xf2d8a7,0xe9a8a0,0x9fd3c7,0xf5f0e1,0xb9d4f0,0xf3c969],ROOF=[0xc0504d,0x7a8794,0x3f6fa3,0x8a5a3c];
+function mk(t,i,j){const g=new THREE.Group(),r=hs(i,j,3),r2=hs(i,j,9);
+ if(t==='house'){const w=.55+r*.25,d=.5+r2*.2,wc=WALL[Math.floor(r2*6)],big=r>.75;bx(g,w,big?.5:.34,d,wc,0,big?.45:.37,0);cn(g,Math.max(w,d)*.78,.3,4,ROOF[Math.floor(r*4)%4],0,big?.85:.69,0,Math.PI/4);bx(g,.12,.2,.02,0x7a5230,0,.3,d/2+.01);bx(g,.9,.12,.04,0xd9cba8,0,.26,.46)}
+ else if(t==='shop'){bx(g,.8,.42,.6,WALL[Math.floor(r*6)],0,.41,-.1);bx(g,.84,.07,.3,r>.5?0xd94f4f:0x3f8fd9,0,.52,.28);bx(g,.8,.05,.62,0x9aa3ab,0,.65,-.1)}
+ else if(t==='market'){for(const[x,z]of[[-.42,-.42],[.42,-.42],[-.42,.42],[.42,.42]])cy(g,.03,.5,0x7a5230,x,.45,z);bx(g,.98,.07,.98,0xf08a24,0,.72,0);for(let k=0;k<5;k++)bx(g,.14,.12,.14,[0xe33,0x3b3,0xfc3,0xf80,0x6c3][k],-.35+k*.17,.3,.15*Math.sin(k*2));bx(g,.9,.04,.3,0x8a5a3c,0,.25,.1)}
+ else if(t==='balai'){bx(g,.92,.5,.7,0xf2e8cf,0,.45,0);cn(g,.7,.3,4,0x9c3b2e,0,.85,0,Math.PI/4);bx(g,.3,.35,.05,0x7a5230,0,.38,.36);cy(g,.015,.7,0xcccccc,.4,.55,.4);bx(g,.2,.12,.01,0xd22,.5,.95,.4)}
+ else if(t==='masjid'){bx(g,.8,.5,.8,0xf4f1e8,0,.45,0);sp(g,.36,0x2f9e6b,0,.7,0,.9);cy(g,.06,.9,0xf4f1e8,.4,.65,-.4);cn(g,.08,.2,8,0x2f9e6b,.4,1.2,-.4)}
+ else if(t==='school'){bx(g,.95,.36,.5,0xdbe8f5,0,.38,0);bx(g,.98,.06,.55,0xc0504d,0,.59,0);bx(g,.5,.36,.35,0xdbe8f5,-.2,.38,.4);cy(g,.015,.7,0xcccccc,.4,.55,.35)}
+ else if(t==='posyandu'){bx(g,.7,.38,.6,0xffffff,0,.39,0);cn(g,.55,.22,4,0x4aa86a,0,.69,0,Math.PI/4);bx(g,.2,.06,.02,0xd33,0,.45,.31);bx(g,.06,.2,.02,0xd33,0,.45,.31)}
+ else if(t==='sawah'){bx(g,.96,.06,.96,0x9cc24a,0,.23,0);for(let k=0;k<5;k++)bx(g,.9,.05,.1,r>.5?0x62a83a:0x7fbf45,0,.27,-.38+k*.19);bx(g,.96,.03,.96,0x6fb7c9,0,.215,0).visible=r2>.8}
+ else if(t==='kebun'){bx(g,.96,.04,.96,0x7a8f3a,0,.22,0);for(const[x,z]of[[-.25,-.25],[.25,-.25],[-.25,.25],[.25,.25]]){cy(g,.04,.55,0x6a4a2a,x,.5,z);for(let a=0;a<5;a++)bx(g,.4,.03,.08,0x2f8a3a,x,.8,z,a*1.26).rotation.z=.15}}
+ else if(t==='tree'){const h=.4+r*.3;cy(g,.05,h,0x6a4a2a,0,.2+h/2,0);const ic=new THREE.Mesh(new THREE.IcosahedronGeometry(.3+r*.1,0),mat(r2>.5?0x2f8a3a:0x4aa83a));ic.position.y=.2+h+.12;ic.castShadow=true;g.add(ic)}
+ else if(t==='park'){bx(g,.96,.05,.96,0x8ed26a,0,.22,0);bx(g,.5,.01,.3,0xffffff,0,.25,0);cy(g,.04,.3,0x6a4a2a,.35,.4,.35);sp(g,.18,0x3aa04a,.35,.6,.35);bx(g,.2,.05,.08,0x7a5230,-.3,.3,-.35)}
+ else if(t==='road'){if(W[i][j]){bx(g,1,.07,1,0x9a7a4a,0,.3,0);bx(g,1,.12,.05,0x6a4a2a,0,.38,.47);bx(g,1,.12,.05,0x6a4a2a,0,.38,-.47)}else bx(g,1,.05,1,0x6c7078,0,.225,0)}
+ g.position.set(i+.5,0,j+.5);return g}
+function face(g,i,j){const d=[[0,1,0],[0,-1,Math.PI],[1,0,Math.PI/2],[-1,0,-Math.PI/2]];for(const[a,b,r]of d){if(G[i+a]&&G[i+a][j+b]==='road'){g.rotation.y=r;return}}}
+function set(i,j,t){if(M[i][j]){S.remove(M[i][j]);M[i][j]=null}G[i][j]=t;if(t){const g=mk(t,i,j);if(t!=='road'&&t!=='sawah'&&t!=='kebun'&&t!=='tree'&&t!=='park')face(g,i,j);S.add(g);M[i][j]=g}}
+const rd=(i,j)=>G[i]&&G[i][j]==='road';
+const near=(i,j)=>rd(i+1,j)||rd(i-1,j)||rd(i,j+1)||rd(i,j-1);
+// ---------- initial village
+function genInit(){initGrid();for(let i=0;i<N;i++)for(let j=0;j<N;j++)if(M[i][j]){S.remove(M[i][j])}buildGround();
+ const R_=(a,b,f)=>{for(let k=a;k<=b;k++)f(k)};
+ R_(0,N-1,x=>set(x,17,'road'));R_(4,N-1,z=>set(22,z,'road'));
+ for(const z of[11,23])R_(14,31,x=>set(x,z,'road'));for(const x of[16,28])R_(11,23,z=>set(x,z,'road'));
+ R_(11,17,z=>set(19,z,'road'));R_(17,23,z=>set(25,z,'road'));R_(14,26,x=>{if(x%6===1)R_(23,26,z=>set(x,z,'road'))});
+ const f=(i,j,t)=>{if(!G[i][j]&&!W[i][j])set(i,j,t)};
+ f(21,16,'balai');f(23,16,'masjid');f(23,18,'market');f(21,18,'shop');f(17,12,'school');f(21,14,'park');f(29,22,'posyandu');f(15,10,'posyandu');f(26,16,'school');f(18,16,'park');
+ for(let i=13;i<=32;i++)for(let j=9;j<=25;j++){if(G[i][j]||W[i][j])continue;const r=hs(i,j,1);
+  if(near(i,j)){if(j===16||j===18){if(r<.3)f(i,j,'shop');else if(r<.9)f(i,j,'house')}else if(r<.9)f(i,j,r<.04?'shop':'house')}else if(r<.35)f(i,j,'tree')}
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){if(G[i][j]||W[i][j])continue;const r=hs(i,j,5);
+  if(i>=24&&j<=9)f(i,j,r<.9?'sawah':'tree');else if(i>=12&&i<=21&&j>=27)f(i,j,r<.9?'sawah':'tree');
+  else if((i>=24&&j>=27)||(i<=5&&j<=14))f(i,j,r<.85?'kebun':'tree');
+  else if(!(i>=13&&i<=32&&j>=9&&j<=25)&&r<.22)f(i,j,'tree');
+  else if(W[i+1]&&(W[i+1][j]||(i>0&&W[i-1][j]))&&r<.5)f(i,j,'tree')}
+ budget=8000;day=0;pop=0;recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[]}
+// ---------- stats
+function recalc(){cnt={};for(const k in D)cnt[k]=0;roadCells=[];let cap=0,jobs=0,inc=0,up=0,env=0,conn=0,bld=0;
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j];if(!t)continue;cnt[t]++;if(t==='road'){roadCells.push([i,j]);up+=D.road.up;continue}
+  const d=D[t],c=near(i,j);bld++;if(c)conn++;const f=c?1:.4;if(d.cap)cap+=d.cap*(c?1:.5);jobs+=(d.jobs||0)*f;inc+=(d.inc||0)*f;up+=d.up||0;env+=d.env||0}
+ const cv=(k,per)=>{let n=0;for(const t in D)if(D[t].svc===k)n+=cnt[t];return Math.min(1,n*per/Math.max(pop,1))};
+ const work=pop*.45,emp=Math.min(1,jobs/Math.max(work,1)),eqi=Math.max(0,Math.min(100,52+env*.55)),edu=cv('edu',350),hl=cv('health',450),wt=cv('water',500),rel=cv('rel',600),gov=cv('gov',1500);
+ const happy=100*(.15*edu+.15*hl+.1*rel+.05*gov+.2*emp+.15*wt+.2*eqi/100);
+ stat={cap,jobs,inc,up,eqi,happy,edu,hl,wt,emp,conn:bld?conn/bld:1,unemp:1-emp,tax:pop*.12,work}}
+function tick(){day++;const tgt=stat.cap*(.55+.45*stat.happy/100);pop+=(tgt-pop)*.03;if(pop<0)pop=0;
+ const net=stat.inc+stat.tax-stat.up;budget+=net;recalc();
+ if(day%30===0){if(budget<0)toast('⚠️ Anggaran defisit!');if(stat.eqi<40)toast('🌫️ Kualitas lingkungan menurun');if(stat.unemp>.5)toast('💼 Pengangguran tinggi, tambah lapangan kerja');if(pop>stat.cap*.97)toast('🏠 Kebutuhan rumah meningkat')}
+ if(day%60===0)save(true);mission()}
+const MS=[['Bangun 10 rumah baru',()=>cnt.house-B0.house>=10],['Tambah 1 sekolah',()=>cnt.school>B0.school],['Tambah 2 posyandu / pustu',()=>cnt.posyandu-B0.posyandu>=2],['Penduduk naik 20%',()=>pop>=B0.pop*1.2],['Kembangkan 5 sawah baru',()=>cnt.sawah-B0.sawah>=5],['EQI ≥ 60 dan anggaran positif',()=>stat.eqi>=60&&budget>0]];
+function mission(){MS.forEach((m,k)=>{if(!done[k]&&m[1]()){done[k]=true;budget+=500;toast('🏆 Misi selesai: '+m[0]+' (+500)')}})}
+// ---------- UI
+const $=id=>document.getElementById(id);
+function toast(s){const d=document.createElement('div');d.textContent=s;$('toast').appendChild(d);setTimeout(()=>d.remove(),3500)}
+const L=$('left');
+[['select','🖱️','Pilih / Putar'],...Object.keys(D).map(k=>[k,D[k].e,D[k].n]),['demolish','🧨','Bongkar']].forEach(([k,e,n])=>{const b=document.createElement('button');b.dataset.t=k;b.innerHTML=e+' '+n+(D[k]?' <small>'+D[k].c+'</small>':'');b.onclick=()=>{tool=k;L.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};if(k==='select')b.classList.add('on');L.appendChild(b)});
+const fm=n=>Math.round(n).toLocaleString('id-ID');
+function bar(l,v,c){return`<div class="row"><span>${l}</span><b>${typeof v==='number'?Math.round(v)+'%':v}</b></div><div class="bar"><i style="width:${Math.min(100,v)}%;background:${c}"></i></div>`}
+function ui(){$('bud').textContent='Rp '+fm(budget)+' jt';const y=2026+Math.floor(day/360),m=Math.floor(day%360/30)+1;$('date').textContent=`Thn ${y} · Bln ${m} · Hr ${day%30+1}`;
+ const land=N*N-document.W_n,grp={'Permukiman':['house'],'Komersial':['shop','market'],'Fasilitas umum':['balai','masjid','school','posyandu'],'Pertanian':['sawah','kebun'],'Ruang hijau':['tree','park'],'Jalan':['road']},cl=['#e07a5f','#f2a93b','#3f8fd9','#b5d33d','#2f8f5b','#7b8088'];let lu='',sl=[],used=0;
+ Object.entries(grp).forEach(([n,a],k)=>{const c=a.reduce((s,t)=>s+cnt[t],0);used+=c;sl.push([c,cl[k]]);lu+=`<div class="row"><span style="color:${cl[k]}">■ ${n}</span><span>${(c*CELL_HA).toFixed(1)} ha · ${(c/land*100).toFixed(0)}%</span></div>`});
+ const net=stat.inc+stat.tax-stat.up;
+ $('right').innerHTML=`<b>Statistik Desa</b><h4>Penduduk</h4><div class="row"><span>Jumlah</span><b>${fm(pop)} / ${fm(stat.cap)}</b></div><div class="row"><span>Rumah tangga</span><b>${fm(pop/4)}</b></div><div class="row"><span>Kepadatan</span><b>${fm(pop/(land*CELL_HA))} /ha</b></div>${bar('Kesejahteraan',stat.happy,'#2f8f5b')}
+ <h4>Ekonomi (per hari)</h4><div class="row"><span>Pendapatan</span><b>${fm(stat.inc+stat.tax)}</b></div><div class="row"><span>Biaya operasional</span><b>${fm(stat.up)}</b></div><div class="row"><span>Neraca</span><b style="color:${net>=0?'#2f8f5b':'#d33'}">${net>=0?'+':''}${fm(net)}</b></div><div class="row"><span>Lapangan kerja</span><b>${fm(stat.jobs)}</b></div><div class="row"><span>Pengangguran</span><b>${Math.round(stat.unemp*100)}%</b></div>
+ <h4>Layanan & Akses</h4>${bar('Pendidikan',stat.edu*100,'#3f8fd9')}${bar('Kesehatan',stat.hl*100,'#e07a5f')}${bar('Air bersih',stat.wt*100,'#4aa8e0')}${bar('Bangunan terhubung jalan',stat.conn*100,'#7b8088')}
+ <h4>Lingkungan</h4>${bar('Indeks Kualitas Lingkungan',stat.eqi,'#2f8f5b')}<h4>Tata guna lahan</h4>${pie(sl)}${lu}${zoneHTML()}
+ <h4>Misi</h4>${MS.map((m,k)=>`<div class="m ${done[k]?'d':''}">${done[k]?'✅':'⬜'} ${m[0]}</div>`).join('')}<div style="margin-top:8px;color:var(--mu);font-size:11px">Semua angka adalah parameter simulasi, bukan data resmi. 1 sel ≈ 25×25 m.</div>`}
+$('pp').onclick=()=>{speed=speed?0:(+document.querySelector('.sp.on').dataset.s);$('pp').textContent=speed?'⏸':'▶'};
+document.querySelectorAll('.sp').forEach(b=>b.onclick=()=>{document.querySelectorAll('.sp').forEach(x=>x.classList.toggle('on',x===b));speed=+b.dataset.s;$('pp').textContent='⏸'});
+function save(auto){try{localStorage.setItem('geoplan1',JSON.stringify({G,budget,day,pop,done}));if(!auto)toast('💾 Proyek disimpan')}catch(e){if(!auto)toast('Penyimpanan tidak tersedia')}}
+function load(){try{const s=JSON.parse(localStorage.getItem('geoplan1'));if(!s)return toast('Belum ada proyek tersimpan');for(let i=0;i<N;i++)for(let j=0;j<N;j++)set(i,j,s.G[i][j]);budget=s.budget;day=s.day;pop=s.pop;done=s.done||[];recalc();toast('📂 Proyek dimuat')}catch(e){toast('Gagal memuat')}}
+$('sv').onclick=()=>save();$('ld').onclick=load;$('rs').onclick=()=>{for(let i=0;i<N;i++)for(let j=0;j<N;j++)set(i,j,null);genInit();toast('Kota awal dipulihkan')};
+// ---------- camera & input
+let th=.8,ph=1.0,dist=34,tg=new THREE.Vector3(N/2,0,N/2);
+function cu(){cam.position.set(tg.x+dist*Math.sin(ph)*Math.sin(th),tg.y+dist*Math.cos(ph),tg.z+dist*Math.sin(ph)*Math.cos(th));cam.lookAt(tg)}
+function rs(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',rs);
+const ray=new THREE.Raycaster(),pl=new THREE.Plane(new THREE.Vector3(0,1,0),-.2),pt=new THREE.Vector3(),ms=new THREE.Vector2();
+const hv=new THREE.Mesh(new THREE.BoxGeometry(1,.08,1),new THREE.MeshBasicMaterial({color:0x44ff88,transparent:true,opacity:.55}));S.add(hv);
+let hc=null,drag=null,painting=false;
+function pick(e){ms.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(ms,cam);if(!ray.ray.intersectPlane(pl,pt))return null;const i=Math.floor(pt.x),j=Math.floor(pt.z);return i>=0&&j>=0&&i<N&&j<N?[i,j]:null}
+function act(c){if(!c||tool==='select')return;const[i,j]=c;const old=G[i][j];if(tool.startsWith('z:')){if(!W[i][j])setZone(i,j,tool==='z:none'?null:tool.slice(2));return}
+ if(tool==='demolish'){if(!old)return;if(W[i][j]&&old==='road'){}budget+=Math.round((D[old].c||0)*.5);set(i,j,null);recalc();return}
+ if(old){if(old!==tool&&!painting)toast('Lahan terisi, bongkar dulu');return}
+ if(W[i][j]&&tool!=='road'){if(!painting)toast('Tidak bisa membangun di atas air');return}
+ if(!zok(tool,Z[i][j])){toast('Zona tidak sesuai untuk '+D[tool].n+'. Ubah zonasi dulu.');return}if(D[tool].svc&&!near(i,j)){toast('Fasilitas umum harus berada di tepi jalan');return}const c0=D[tool].c+(W[i][j]?30:0);if(budget<c0){toast('Anggaran tidak cukup');return}budget-=c0;set(i,j,tool);recalc()}
+R.domElement.oncontextmenu=e=>e.preventDefault();
+R.domElement.onpointerdown=e=>{R.domElement.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,rot:e.button===2||(e.button===0&&tool==='select'&&!e.shiftKey),pan:e.button===1||(e.button===0&&e.shiftKey)};if(!drag.rot&&!drag.pan&&e.button===0){painting=false;act(pick(e));painting=true}};
+R.domElement.onpointermove=e=>{if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
+  if(drag.rot){th-=dx*.006;ph=Math.max(.25,Math.min(1.45,ph-dy*.005));cu()}else if(drag.pan){const s=dist*.0016;tg.x-=(dx*Math.cos(th)+dy*Math.sin(th))*s;tg.z+=(dx*Math.sin(th)-dy*Math.cos(th))*s;cu()}else if(painting&&tool!=='select')act(pick(e))}
+ hc=pick(e);if(hc){hv.visible=true;hv.position.set(hc[0]+.5,.3,hc[1]+.5);const[i,j]=hc,t=G[i][j];let ok=tool==='demolish'?!!t:!t&&(!W[i][j]||tool==='road');if(tool==='select')ok=true;hv.material.color.set(ok?0x44ff88:0xff5544);
+  const d=t&&D[t];$('info').innerHTML=`<b>Sel (${i}, ${j})</b> · zona ${Z[i][j]?ZN[Z[i][j]]:'-'} · ${W[i][j]&&!t?'Sungai':d?d.n:'Lahan kosong'}`+(d&&t!=='road'?` · kapasitas ${d.cap?d.cap+' jiwa':'-'} · pekerjaan ${d.jobs||0} · pendapatan ${d.inc||0}/hr · biaya ${d.up}/hr · lingkungan ${(d.env||0)>0?'+':''}${d.env||0} · ${near(i,j)?'terhubung jalan':'<span style="color:#d33">tidak terhubung jalan</span>'}`:'')+(D[tool]?` · alat: ${D[tool].n} (Rp ${D[tool].c})`:'')}else hv.visible=false};
+R.domElement.onpointerup=()=>{drag=null;painting=false};
+R.domElement.onwheel=e=>{dist=Math.max(8,Math.min(120,dist*(1+Math.sign(e.deltaY)*.1)));cu();e.preventDefault()};
+// ---------- agents
+const ag=[];function mkAgent(bike){const g=new THREE.Group();if(bike){bx(g,.28,.12,.1,[0xd33,0x333,0x36c][Math.floor(Math.random()*3)],0,.1,0);cy(g,.04,.14,0xf2c14e,0,.22,0);sp(g,.05,0xe0b090,0,.33,0)}else{cy(g,.04,.16,[0xd33,0x36c,0xfc3,0x3a6][Math.floor(Math.random()*4)],0,.1,0);sp(g,.05,0xe0b090,0,.23,0)}S.add(g);return{g,bike,a:null,b:null,t:1,sp:bike?2.2:.8}}
+function nbr(c){return[[1,0],[-1,0],[0,1],[0,-1]].map(([a,b])=>[c[0]+a,c[1]+b]).filter(p=>rd(p[0],p[1]))}
+function stepAg(a,dt){if(!roadCells.length)return;if(!a.a||!rd(a.a[0],a.a[1])||(a.b&&!rd(a.b[0],a.b[1]))){a.a=roadCells[Math.floor(Math.random()*roadCells.length)];a.b=a.a;a.t=1;a.p=null}
+ a.t+=dt*a.sp;if(a.t>=1){a.t=0;const o=a.a;a.a=a.b;let n=nbr(a.a);const f=n.filter(p=>!(p[0]===o[0]&&p[1]===o[1]));if(f.length)n=f;a.b=n.length?n[Math.floor(Math.random()*n.length)]:a.a}
+ const x=a.a[0]+(a.b[0]-a.a[0])*a.t+.5,z=a.a[1]+(a.b[1]-a.a[1])*a.t+.5,w=W[Math.round(x-.5)]&&W[Math.round(x-.5)][Math.round(z-.5)];a.g.position.set(x+(a.bike?.12:-.12)*(a.b[1]-a.a[1]),(w?.34:.25),z-(a.bike?.12:-.12)*(a.b[0]-a.a[0]));if(a.b[0]!==a.a[0]||a.b[1]!==a.a[1])a.g.rotation.y=Math.atan2(a.b[0]-a.a[0],a.b[1]-a.a[1])}
+// ---------- start
+document.W_n=0;
+initGrid();for(let i=0;i<N;i++)for(let j=0;j<N;j++)if(W[i][j])document.W_n++;
+genInit();
+try{const s=JSON.parse(localStorage.getItem('geoplan1'));if(s)load()}catch(e){}
+for(let k=0;k<30;k++)ag.push(mkAgent(k%3===0));
+rs();cu();let last=performance.now(),acc=0,tt=0;
+function loop(now){requestAnimationFrame(loop);const dt=Math.min(.1,(now-last)/1000);last=now;tt+=dt;
+ if(speed){acc+=dt*speed;while(acc>=1){acc-=1;tick()}}
+ wmat.color.setHSL(.55+Math.sin(tt)*.01,.7,.58+Math.sin(tt*1.3)*.03);ag.forEach(a=>stepAg(a,dt*(speed?Math.min(speed,2):.5)));ui_t+=dt;if(ui_t>.4){ui_t=0;ui()}R.render(S,cam)}
+let ui_t=1;requestAnimationFrame(loop);
+</script>
+<script>
+// ===== TAHAP 2: zonasi, fasilitas, proyek =====
+Object.assign(D,{
+paud:{n:'PAUD / TK',e:'🧸',c:180,jobs:3,up:2,svc:'edu'},
+serbaguna:{n:'Gedung Serbaguna',e:'🎪',c:220,jobs:2,up:2.5,svc:'gov'},
+koperasi:{n:'Koperasi Desa',e:'🤝',c:150,jobs:3,inc:5,up:1},
+bengkel:{n:'Bengkel / UMKM',e:'🔧',c:110,jobs:4,inc:7,env:-.2,up:1},
+gudang:{n:'Gudang / Industri',e:'🏭',c:400,jobs:10,inc:18,env:-.7,up:4},
+sampah:{n:'Pengumpulan Sampah',e:'🗑️',c:100,jobs:1,env:.7,up:1},
+air:{n:'Menara Air Bersih',e:'💧',c:180,up:1.5,svc:'water'}});
+const ZK=[['res','Permukiman','#e07a5f','🟥'],['com','Komersial','#f2a93b','🟧'],['ind','Industri','#7b6fd0','🟪'],['agr','Pertanian','#b5d33d','🟨'],['pub','Fasilitas Umum','#3f8fd9','🟦'],['grn','Ruang Hijau','#2f8f5b','🟩'],['mix','Campuran','#d85fb0','🟫'],['none','Hapus zona','#fff','⬜']];
+const ZC={},ZN={};ZK.forEach(k=>{ZC[k[0]]=k[2];ZN[k[0]]=k[1]});
+const ZT={house:'res',shop:'com',market:'com',koperasi:'com',bengkel:'com',gudang:'ind',balai:'pub',masjid:'pub',school:'pub',posyandu:'pub',paud:'pub',serbaguna:'pub',sampah:'pub',air:'pub',sawah:'agr',kebun:'agr',tree:'grn',park:'grn'};
+const zok=(t,z)=>!z||t==='road'||ZT[t]==='grn'||z===ZT[t]||(z==='mix'&&['res','com','pub'].includes(ZT[t]))||(ZT[t]==='pub'&&z==='res');
+let Z,ZM,showZ=false;const zg=new THREE.PlaneGeometry(.96,.96),zmt={};
+const ig=initGrid;initGrid=()=>{ig();Z=[];ZM=[];for(let i=0;i<N;i++){Z.push(Array(N).fill(null));ZM.push(Array(N).fill(null))}};
+function setZone(i,j,z){if(ZM[i][j]){S.remove(ZM[i][j]);ZM[i][j]=null}Z[i][j]=z;if(z){const m=new THREE.Mesh(zg,zmt[z]||(zmt[z]=new THREE.MeshBasicMaterial({color:ZC[z],transparent:true,opacity:.5,depthWrite:false})));m.rotation.x=-Math.PI/2;m.position.set(i+.5,.215,j+.5);m.visible=showZ||tool.startsWith('z:');S.add(m);ZM[i][j]=m}}
+function updZV(){const v=showZ||tool.startsWith('z:');ZM.forEach(r=>r.forEach(m=>m&&(m.visible=v)))}
+function clearZones(){ZM.forEach(r=>r.forEach(m=>m&&S.remove(m)));Z.forEach(r=>r.fill(null));ZM.forEach(r=>r.fill(null))}
+const pie=a=>{const t=a.reduce((s,x)=>s+x[0],0)||1;let p=0;const g=a.filter(x=>x[0]>0).map(([v,c])=>{const s=p;p+=v/t*100;return c+' '+s+'% '+p+'%'}).join(',')||'#ccc 0 100%';return`<div style="width:84px;height:84px;border-radius:50%;margin:6px auto;background:conic-gradient(${g})"></div>`};
+function zoneCount(){let n=0;for(const r of Z)for(const z of r)if(z)n++;return n}
+function zoneHTML(){if(typeof Z==='undefined')return'';const c={};for(const r of Z)for(const z of r)if(z)c[z]=(c[z]||0)+1;const land=N*N-document.W_n,n=zoneCount();return`<h4>Zonasi</h4>${pie(ZK.filter(k=>c[k[0]]).map(k=>[c[k[0]],k[2]]))}`+ZK.slice(0,7).map(k=>`<div class="row"><span style="color:${k[2]}">■ ${k[1]}</span><span>${((c[k[0]]||0)*CELL_HA).toFixed(1)} ha · ${((c[k[0]]||0)/land*100).toFixed(0)}%</span></div>`).join('')+`<div class="row"><span>Belum dizonai</span><span>${((land-n)*CELL_HA).toFixed(1)} ha</span></div>`}
+// builders baru
+const mk0=mk;mk=(t,i,j)=>{if(!['paud','serbaguna','koperasi','bengkel','gudang','sampah','air'].includes(t))return mk0(t,i,j);const g=new THREE.Group(),r=hs(i,j,3);
+ if(t==='paud'){bx(g,.7,.3,.6,0xffd966,0,.35,0);cn(g,.55,.25,4,0xe0507a,0,.62,0,Math.PI/4);bx(g,.14,.14,.14,0x4aa8e0,-.25,.28,.32);bx(g,.14,.14,.14,0x6cc070,.25,.28,.32)}
+ else if(t==='serbaguna'){bx(g,1,.4,.8,0xe8dcc0,0,.4,0);bx(g,1.04,.08,.86,0x4a7fa8,0,.64,0);bx(g,.5,.3,.04,0x7a5230,0,.35,.41)}
+ else if(t==='koperasi'){bx(g,.75,.4,.55,0x7fc79a,0,.4,0);bx(g,.5,.12,.03,0xffffff,0,.62,.29);bx(g,.8,.06,.6,0x3a7d5a,0,.62,0)}
+ else if(t==='bengkel'){bx(g,.8,.36,.6,0xb0b6bd,0,.38,0);bx(g,.86,.06,.66,0xd96b2b,0,.58,0);bx(g,.3,.26,.02,0x333840,0,.33,.31);cy(g,.07,.06,0x222222,-.3,.25,.38)}
+ else if(t==='gudang'){bx(g,.95,.45,.8,0xa9b4bf,0,.42,0);bx(g,1,.06,.85,0x6b7480,0,.68,0);bx(g,.3,.3,.02,0x444a55,0,.35,.41);cy(g,.05,.5,0x888,.4,.85,-.3)}
+ else if(t==='sampah'){bx(g,.2,.24,.2,0x2f9e6b,-.25,.32,0);bx(g,.2,.24,.2,0x3f8fd9,0,.32,0);bx(g,.2,.24,.2,0xf2a93b,.25,.32,0);bx(g,.9,.05,.5,0x9aa3ab,0,.5,0)}
+ else{for(const[x,z]of[[-.2,-.2],[.2,-.2],[-.2,.2],[.2,.2]])cy(g,.03,.6,0x777777,x,.5,z);cy(g,.3,.35,0x4aa8e0,0,.95,0);cn(g,.32,.2,8,0x2f6fa8,0,1.2,0)}
+ g.position.set(i+.5,0,j+.5);return g};
+const g0=genInit;genInit=()=>{g0();[[20,16,'paud'],[24,16,'serbaguna'],[20,18,'koperasi'],[24,18,'bengkel'],[27,18,'sampah'],[18,18,'air'],[26,18,'air']].forEach(([i,j,t])=>{if(!W[i][j]&&G[i][j]!=='road')set(i,j,t)});
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j];if(t&&t!=='road')setZone(i,j,(j>=16&&j<=18&&i>=13&&i<=32&&['house','shop','market','koperasi','bengkel'].includes(t))?'mix':ZT[t])}
+ recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[]};
+MS.push(['Bangun 1 menara air baru',()=>cnt.air>B0.air],['Zonai ≥ 95% lahan non-air',()=>zoneCount()/(N*N-document.W_n)>=.95]);
+// sidebar baru
+L.innerHTML='';const tl=[['select','🖱️','Pilih / Putar'],...Object.keys(D).map(k=>[k,D[k].e,D[k].n]),['demolish','🧨','Bongkar'],...ZK.map(k=>['z:'+k[0],k[3],k[1]+(k[0]==='none'?'':' (zona)')])];
+tl.forEach(([k,e,n])=>{const b=document.createElement('button');b.innerHTML=e+' '+n+(D[k]?' <small>'+D[k].c+'</small>':'');b.onclick=()=>{tool=k;updZV();L.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};if(k==='select')b.classList.add('on');L.appendChild(b)});
+// proyek
+let P={cur:null,list:{}};
+const rdP=()=>{try{P=JSON.parse(localStorage.getItem('geoplan2'))||P}catch(e){}},wrP=()=>{try{localStorage.setItem('geoplan2',JSON.stringify(P));return true}catch(e){return false}};
+function pj(){$('pj').innerHTML=Object.entries(P.list).map(([k,v])=>`<option value="${k}" ${k===P.cur?'selected':''}>${v.name}</option>`).join('')||'<option>(belum disimpan)</option>'}
+function save(auto){if(!P.cur){P.cur='p'+Date.now();P.list[P.cur]={name:'Proyek '+(Object.keys(P.list).length+1)}}P.list[P.cur]={name:P.list[P.cur].name,G,Z,budget,day,pop,done};const ok=wrP();if(!auto)toast(ok?'💾 '+P.list[P.cur].name+' disimpan':'Penyimpanan tidak tersedia');pj()}
+function applyP(s){clearZones();for(let i=0;i<N;i++)for(let j=0;j<N;j++){set(i,j,s.G[i][j]);setZone(i,j,s.Z?s.Z[i][j]:null)}budget=s.budget;day=s.day;pop=s.pop;done=s.done||[];recalc()}
+function loadP(id){const s=P.list[id];if(!s)return;P.cur=id;applyP(s);wrP();pj();toast('📂 '+s.name+' dimuat')}
+function resetCity(){for(let i=0;i<N;i++)for(let j=0;j<N;j++)set(i,j,null);clearZones();genInit()}
+const mb=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;$('top').insertBefore(b,$('sv'));return b};
+const sel=document.createElement('select');sel.id='pj';sel.onchange=()=>loadP(sel.value);$('top').insertBefore(sel,$('sv'));
+$('ld').textContent='➕ Baru';$('ld').onclick=()=>{save(true);P.cur=null;resetCity();save();toast('Proyek baru dibuat')};
+mb('⧉ Duplikat',()=>{if(!P.cur)save(true);const n=P.list[P.cur].name;save(true);P.cur='p'+Date.now();P.list[P.cur]={name:n+' (salinan)'};save();toast('Proyek diduplikat')});
+mb('🗑 Hapus',()=>{if(!P.cur)return toast('Tidak ada proyek aktif');delete P.list[P.cur];const k=Object.keys(P.list)[0];if(k)loadP(k);else{P.cur=null;resetCity();wrP();pj()}toast('Proyek dihapus')});
+$('rs').onclick=()=>{resetCity();toast('Kota awal dipulihkan')};
+const zb=document.createElement('button');zb.textContent='▦ Lapisan Zona';zb.onclick=()=>{showZ=!showZ;zb.classList.toggle('on',showZ);updZV()};$('top').insertBefore(zb,$('pp'));
+// mulai ulang dengan data tahap 2
+M.forEach(r=>r.forEach(m=>m&&S.remove(m)));genInit();rdP();if(P.cur&&P.list[P.cur])loadP(P.cur);pj();
+</script>
+<script>
+// ===== TAHAP 3: transportasi, lingkungan, event, kebijakan, tren =====
+let hist=[],evlog=[],taxM=1,iq=100,wtrShort=false;const X={};
+const clamp=(v,a=0,b=100)=>Math.max(a,Math.min(b,v));
+function ext(){const seen=Array.from({length:N},()=>Array(N).fill(0));let best=0,bid=0,id=0;
+ for(const[i,j]of roadCells){if(seen[i][j])continue;id++;let n=0;const q=[[i,j]];seen[i][j]=id;while(q.length){const[a,b]=q.pop();n++;for(const[x,y]of[[a+1,b],[a-1,b],[a,b+1],[a,b-1]])if(rd(x,y)&&!seen[x][y]){seen[x][y]=id;q.push([x,y])}}if(n>best){best=n;bid=id}}
+ let b=0,c=0;const fac=[],hh=[],gr=['sawah','kebun','tree','park'];
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j];if(!t||t==='road'||gr.includes(t))continue;b++;if([[1,0],[-1,0],[0,1],[0,-1]].some(([x,y])=>rd(i+x,j+y)&&seen[i+x][j+y]===bid))c++;if(D[t].svc)fac.push([i,j]);if(t==='house')hh.push([i,j])}
+ let sd=0;for(const[i,j]of hh){let m=99;for(const[x,y]of fac)m=Math.min(m,Math.abs(x-i)+Math.abs(y-j));sd+=m}
+ const avg=hh.length&&fac.length?sd/hh.length:20;X.conn=b?c/b*100:100;X.acc=clamp(100-avg*5);
+ X.cong=clamp(pop*.3/Math.max(roadCells.length*7*(X.conn/100),1)*100*(2-iq/100));X.tt=8*(1+X.cong/50);
+ const land=N*N-document.W_n,grn=gr.reduce((s,t)=>s+cnt[t],0),built=Object.keys(cnt).reduce((s,t)=>s+cnt[t],0)-grn;
+ X.air=clamp(88-cnt.gudang*4-cnt.bengkel*1.5-X.cong*.15+(cnt.tree+cnt.park)*.08);
+ X.waste=pop*.0015/Math.max(cnt.sampah*1.2,.01)*100;X.wq=clamp(85-cnt.gudang*3-cnt.house*.07+cnt.sampah*2.5-Math.max(0,X.waste-100)*.15);
+ X.wdem=pop*.12;X.wsup=cnt.air*140;X.en=pop*.8+cnt.gudang*40+cnt.market*10;X.flood=clamp(built/land*110-grn/land*50+10)}
+const rc0=recalc;recalc=()=>{rc0();ext();stat.eqi=clamp(.5*stat.eqi+.25*X.air+.25*X.wq);stat.tax*=taxM;stat.happy=clamp(.85*stat.happy+.15*(X.acc*.4+(100-X.cong)*.3+iq*.3)-(taxM-1)*20-(wtrShort?10:0))};
+function ev(s){evlog.unshift('Hr '+day+': '+s);evlog.length=Math.min(evlog.length,6);toast(s)}
+function events(){const m=Math.floor(day%360/30)+1;wtrShort=X.wdem>X.wsup;
+ if(wtrShort)ev('💧 Kekurangan air bersih: bangun menara air');
+ if(X.cong>70)ev('🚗 Kemacetan tinggi: tambah jalan atau perbaiki jalan');
+ if(X.waste>110)ev('🗑️ Sampah menumpuk: tambah tempat pengumpulan');
+ if(stat.eqi>=55&&stat.happy>=50&&Math.random()<.35){const v=Math.round(300+Math.random()*500);budget+=v;ev('📈 Investasi baru masuk: +Rp '+v+' jt')}
+ const rain=[10,11,12,1,2].includes(m);if(X.flood>(rain?40:60)&&Math.random()<(rain?.4:.15)){const v=Math.round(150+X.flood*4);budget-=v;iq=Math.max(30,iq-8);ev('🌊 Banjir simulasi! Kerugian Rp '+v+' jt');const w=water;w.scale.set(1,4,1);setTimeout(()=>w.scale.set(1,1,1),8000)}
+ if(pop>stat.cap*.97)ev('🏠 Penduduk bertambah: butuh rumah baru')}
+const hp=()=>hist.push({d:day,pop,bud:budget,eqi:stat.eqi,un:stat.unemp*100});
+const tk0=tick;tick=()=>{iq=Math.max(30,iq-.03);tk0();if(day%10===0){hp();if(hist.length>150)hist.shift()}if(day%30===0)events()};
+const spark=(k,c,l)=>{if(hist.length<2)return`<div class="row"><span>${l}</span><span>–</span></div>`;const v=hist.map(x=>x[k]),mn=Math.min(...v),r=(Math.max(...v)-mn)||1;const p=v.map((y,i)=>(i/(v.length-1)*100).toFixed(1)+','+(28-(y-mn)/r*26).toFixed(1)).join(' ');return`<div class="row"><span>${l}</span><b>${fm(v[v.length-1])}</b></div><svg viewBox="0 0 100 30" preserveAspectRatio="none" style="width:100%;height:30px;background:var(--bd);border-radius:4px;margin-bottom:4px"><polyline points="${p}" fill="none" stroke="${c}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`};
+function simHTML(){return`<h4>Transportasi</h4>${bar('Konektivitas jalan',X.conn,'#7b8088')}${bar('Aksesibilitas fasilitas',X.acc,'#3f8fd9')}${bar('Kemacetan',X.cong,X.cong>70?'#d33':'#f2a93b')}${bar('Kualitas jalan',iq,'#6c8')}<div class="row"><span>Waktu tempuh rata-rata</span><b>${X.tt.toFixed(0)} mnt</b></div>
+<h4>Lingkungan rinci</h4>${bar('Kualitas udara',X.air,'#4aa8e0')}${bar('Kualitas air',X.wq,'#2f8f5b')}${bar('Beban sampah',Math.min(100,X.waste),X.waste>100?'#d33':'#b5d33d')}${bar('Potensi genangan',X.flood,'#7b6fd0')}<div class="row"><span>Air bersih (butuh/pasok)</span><b>${fm(X.wdem)}/${fm(X.wsup)}</b></div><div class="row"><span>Energi</span><b>${fm(X.en)} kWh/hr</b></div>
+<h4>Tren</h4>${spark('pop','#e07a5f','Penduduk')}${spark('bud','#2f8f5b','Anggaran')}${spark('eqi','#4aa8e0','EQI')}${spark('un','#d33','Pengangguran %')}
+<h4>Event</h4>${evlog.map(e=>`<div style="font-size:11px">${e}</div>`).join('')||'<div style="color:var(--mu)">Belum ada event</div>'}`}
+const ui0=ui;ui=()=>{ui0();$('right').insertAdjacentHTML('beforeend',simHTML())};
+// kebijakan
+const tl3=document.createElement('span'),tx=document.createElement('input');tx.type='range';tx.min=50;tx.max=200;tx.value=100;tx.style.width='80px';tl3.textContent='Pajak 100%';tl3.style.fontSize='11px';
+tx.oninput=()=>{const n0=stat.inc+stat.tax-stat.up,h0=stat.happy;taxM=tx.value/100;recalc();const n1=stat.inc+stat.tax-stat.up;tl3.textContent=`Pajak ${tx.value}% · neraca ${fm(n0)}→${fm(n1)} · sejahtera ${Math.round(h0)}→${Math.round(stat.happy)}`};
+const rb=document.createElement('button');rb.textContent='🔧 Perbaiki Jalan';rb.onclick=()=>{const c=Math.round(roadCells.length*3);if(budget<c)return toast('Anggaran tidak cukup (Rp '+c+')');if(iq>95)return toast('Jalan masih baik');budget-=c;iq=100;recalc();toast('🔧 Jalan diperbaiki (Rp '+c+')')};rb.title='Biaya ≈ 3 × jumlah sel jalan';
+$('top').insertBefore(tl3,$('sv'));$('top').insertBefore(tx,$('sv'));$('top').insertBefore(rb,$('sv'));
+const b8=document.createElement('button');b8.className='sp';b8.dataset.s=8;b8.textContent='8x';b8.onclick=()=>{document.querySelectorAll('.sp').forEach(x=>x.classList.toggle('on',x===b8));speed=8;$('pp').textContent='⏸'};document.querySelector('[data-s="4"]').after(b8);
+recalc();hp();
+</script>
+<script>
+// ===== PERBAIKAN TAHAP 3 =====
+// 1) topbar yang membungkus tidak lagi menutupi panel
+const lay=()=>{const h=$('top').offsetHeight+16;$('left').style.top=$('right').style.top=h+'px';$('left').style.maxHeight=$('right').style.maxHeight=`calc(100% - ${h+16}px)`;$('toast').style.top=(h+6)+'px'};
+new ResizeObserver(lay).observe($('top'));addEventListener('resize',lay);lay();
+// 2) label pajak ringkas, detail di tooltip
+tx.oninput=()=>{const n0=stat.inc+stat.tax-stat.up,h0=stat.happy;taxM=tx.value/100;recalc();const n1=stat.inc+stat.tax-stat.up;tl3.textContent='Pajak '+tx.value+'%';tl3.title='Neraca/hari: '+fm(n0)+' → '+fm(n1)+' | Kesejahteraan: '+Math.round(h0)+' → '+Math.round(stat.happy);toast('Pajak '+tx.value+'%: neraca '+fm(n0)+' → '+fm(n1)+', kesejahteraan '+Math.round(h0)+' → '+Math.round(stat.happy))};
+tx.title='Geser untuk mengubah tarif pajak';
+// 3) pajak, kualitas jalan, dan tren ikut tersimpan; direset saat proyek baru / kota awal
+const sv0=save;save=a=>{sv0(a);if(P.cur&&P.list[P.cur]){P.list[P.cur].x={taxM,iq,hist};wrP()}};
+const ap0=applyP;applyP=s=>{ap0(s);const x=s.x||{};taxM=x.taxM||1;iq=x.iq||100;hist=x.hist||[];evlog=[];tx.value=Math.round(taxM*100);tl3.textContent='Pajak '+tx.value+'%';recalc();if(!hist.length)hp()};
+const rc1=resetCity;resetCity=()=>{rc1();hist=[];evlog=[];iq=100;taxM=1;tx.value=100;tl3.textContent='Pajak 100%';recalc();hp()};
+</script>
+<style>@media print{body>*:not(#rep){display:none!important}#rep{position:static!important;inset:auto!important;background:#fff!important;color:#000!important;box-shadow:none!important;border:0!important;overflow:visible!important}#rep .nb{display:none}}#rep table{border-collapse:collapse;width:100%;margin:6px 0}#rep td,#rep th{border:1px solid var(--bd);padding:3px 7px;text-align:left}#rep h3{margin:14px 0 4px}#gp select{width:100%;margin-bottom:6px}</style>
+<script>
+// ===== TAHAP 4: GIS, analisis, laporan, ekspor =====
+const E=[],SLP=[],wl=[];for(let i=0;i<N;i++)for(let j=0;j<N;j++)if(W[i][j])wl.push([i,j]);
+const dwf=(i,j)=>{let m=99;for(const[a,b]of wl)m=Math.min(m,Math.abs(a-i)+Math.abs(b-j));return m};
+for(let i=0;i<N;i++){E.push([]);for(let j=0;j<N;j++)E[i][j]=22.5+1.4*Math.sin(i*.19+.6)*Math.cos(j*.14)+.03*(i-17)-Math.max(0,3-dwf(i,j))*.35}
+let emin=99,emax=0;for(let i=0;i<N;i++){SLP.push([]);for(let j=0;j<N;j++){emin=Math.min(emin,E[i][j]);emax=Math.max(emax,E[i][j]);const e=(a,b)=>E[Math.max(0,Math.min(N-1,a))][Math.max(0,Math.min(N-1,b))];SLP[i][j]=Math.hypot(e(i+1,j)-e(i-1,j),e(i,j+1)-e(i,j-1))/50*100}}
+const facL=()=>{const f=[];for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j];if(t&&D[t].svc)f.push([i,j])}return f};
+const bltT=t=>t&&!['road','sawah','kebun','tree','park'].includes(t);
+function fl(i,j){let c=0;for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++)if(bltT(G[i+a]&&G[i+a][j+b])||(G[i+a]&&G[i+a][j+b]==='road'))c++;return clamp(100-(E[i][j]-emin)/(emax-emin)*55-Math.min(dwf(i,j),8)*5+c/25*35)}
+const ramp=t=>new THREE.Color().setHSL(.62-.6*t,.7,.5);
+const LC={house:'#e07a5f',shop:'#f2a93b',market:'#f2a93b',koperasi:'#f2a93b',bengkel:'#f2a93b',balai:'#3f8fd9',masjid:'#3f8fd9',school:'#3f8fd9',posyandu:'#3f8fd9',paud:'#3f8fd9',serbaguna:'#3f8fd9',sampah:'#3f8fd9',air:'#3f8fd9',sawah:'#b5d33d',kebun:'#8fb82a',tree:'#2f8f5b',park:'#2f8f5b',gudang:'#7b6fd0',road:'#555555'};
+let FL=[];
+const LY={
+elev:{n:'1. Elevasi (mdpl)',f:(i,j)=>ramp((E[i][j]-emin)/(emax-emin)),lg:[['#2b83ba','rendah'],['#a6d96a','sedang'],['#fdae61','agak tinggi'],['#d7191c','tinggi']]},
+slope:{n:'3. Kemiringan lereng',f:(i,j)=>SLP[i][j]<1?'#1a9850':SLP[i][j]<2?'#a6d96a':SLP[i][j]<4?'#fee08b':'#d73027',lg:[['#1a9850','< 1% datar'],['#a6d96a','1-2%'],['#fee08b','2-4%'],['#d73027','> 4%']]},
+lu:{n:'4. Penggunaan lahan',f:(i,j)=>W[i][j]&&!G[i][j]?'#4aa8e0':LC[G[i][j]]||null,lg:[['#e07a5f','permukiman'],['#f2a93b','komersial'],['#3f8fd9','fasilitas umum'],['#b5d33d','pertanian'],['#2f8f5b','hijau'],['#7b6fd0','industri'],['#555','jalan']]},
+dens:{n:'5. Kepadatan penduduk',f:(i,j)=>{if(W[i][j])return null;let c=0;for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++)if(G[i+a]&&G[i+a][j+b]==='house')c++;if(!c)return null;const p=c*4*(pop/Math.max(stat.cap,1))/(49*CELL_HA);return p>40?'#b2182b':p>25?'#ef8a62':p>10?'#fddbc7':'#fff3e0'},lg:[['#fff3e0','< 10 jiwa/ha'],['#fddbc7','10-25'],['#ef8a62','25-40'],['#b2182b','> 40']]},
+road:{n:'6. Jaringan jalan',f:(i,j)=>G[i][j]==='road'?(W[i][j]?'#8a5a2c':'#222'):null,lg:[['#222','jalan / gang'],['#8a5a2c','jembatan']]},
+river:{n:'7-8. Sungai & zona sempadan',f:(i,j)=>W[i][j]&&!G[i][j]?'#1f78b4':dwf(i,j)<=2&&!W[i][j]?'#a6cee3':null,lg:[['#1f78b4','sungai'],['#a6cee3','sempadan ≤ 2 sel (≈50 m)']]},
+fac:{n:'9. Jangkauan fasilitas',f:(i,j)=>{if(W[i][j])return null;let m=99;for(const[a,b]of FL)m=Math.min(m,Math.abs(a-i)+Math.abs(b-j));return m<=6?'#1a9850':m<=12?'#fee08b':'#d73027'},lg:[['#1a9850','≤ 150 m'],['#fee08b','150-300 m'],['#d73027','> 300 m']]},
+agr:{n:'10. Kawasan pertanian',f:(i,j)=>G[i][j]==='sawah'?'#b5d33d':G[i][j]==='kebun'?'#6b8e23':Z[i][j]==='agr'?'#e6f0b8':null,lg:[['#b5d33d','sawah'],['#6b8e23','kebun'],['#e6f0b8','zona pertanian']]},
+ind:{n:'11. Kawasan industri',f:(i,j)=>['gudang','bengkel'].includes(G[i][j])?'#7b6fd0':Z[i][j]==='ind'?'#d9d4f5':null,lg:[['#7b6fd0','gudang / bengkel'],['#d9d4f5','zona industri']]},
+flood:{n:'12. Potensi genangan (model)',f:(i,j)=>{if(W[i][j]&&!G[i][j])return null;const s=fl(i,j);return s>70?'#08306b':s>50?'#2171b5':s>35?'#6baed6':'#deebf7'},lg:[['#deebf7','rendah'],['#6baed6','sedang'],['#2171b5','tinggi'],['#08306b','sangat tinggi']]},
+suit:{n:'13. Kesesuaian lahan bangun',f:(i,j)=>{if(W[i][j]||G[i][j])return null;let d=99;for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++)if(rd(i+a,j+b))d=Math.min(d,Math.abs(a)+Math.abs(b));const s=100-SLP[i][j]*8-fl(i,j)*.5+(d<=1?25:d<=3?12:0);return s>65?'#1a9850':s>45?'#a6d96a':s>30?'#fee08b':'#d73027'},lg:[['#1a9850','sangat sesuai'],['#a6d96a','sesuai'],['#fee08b','kurang sesuai'],['#d73027','tidak sesuai']]}};
+LY.topo={n:'2. Topografi (kontur relatif)',f:(i,j)=>Math.floor((E[i][j]-emin)*2)%2?ramp((E[i][j]-emin)/(emax-emin)):new THREE.Color(0xffffff),lg:[['#2b83ba','kontur interval ≈ 0,5 m']]};
+const ov=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({transparent:true,opacity:.72,depthWrite:false}),N*N);ov.setColorAt(0,new THREE.Color(1,1,1));ov.visible=false;ov.frustumCulled=false;S.add(ov);
+let LYk='off';const zero=new THREE.Matrix4().makeScale(0,0,0);
+function drawLayer(){if(LYk==='off'){ov.visible=false;return}FL=facL();const m=new THREE.Matrix4(),f=LY[LYk].f;let n=0;for(let i=0;i<N;i++)for(let j=0;j<N;j++,n++){const c=f(i,j);if(c){m.makeRotationX(-Math.PI/2);m.setPosition(i+.5,.28,j+.5);ov.setMatrixAt(n,m);ov.setColorAt(n,c.isColor?c:new THREE.Color(c))}else ov.setMatrixAt(n,zero)}ov.instanceMatrix.needsUpdate=true;ov.instanceColor.needsUpdate=true;ov.visible=true}
+setInterval(()=>{if(LYk!=='off')drawLayer()},3000);
+// panel GIS
+const gp=document.createElement('div');gp.id='gp';gp.className='pn';gp.style.cssText='left:176px;width:215px;padding:8px;font-size:12px;max-height:55%;overflow:auto';document.body.appendChild(gp);
+gp.innerHTML='<b>🗺️ Layer GIS</b> <span class="tag">SIMULASI</span><select id="lys"><option value="off">(layer mati)</option>'+Object.entries(LY).sort((a,b)=>parseFloat(a[1].n)-parseFloat(b[1].n)).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('')+'</select><div id="lgd"></div><div id="gst" style="margin-top:6px"></div><div id="mres" style="margin-top:4px;color:#d6336c">Alat 📏 Ukur: klik titik A lalu B.</div><div style="margin-top:6px;color:var(--mu);font-size:10px">Elevasi dan kemiringan berasal dari model ilustratif (bukan DEM). Genangan dan kesesuaian dihitung dari rumus sederhana: elevasi relatif, jarak sungai, kepadatan terbangun, kemiringan, dan akses jalan. Bukan penilaian risiko resmi.</div>';
+$('lys').onchange=()=>{LYk=$('lys').value;drawLayer();$('lgd').innerHTML=LYk==='off'?'':LY[LYk].lg.map(([c,l])=>`<div><span style="display:inline-block;width:11px;height:11px;background:${c};border:1px solid #0003;vertical-align:middle"></span> ${l}</div>`).join('')+'<div style="display:flex;align-items:center;gap:4px;margin-top:4px"><span style="width:40px;height:4px;background:var(--tx);display:inline-block"></span>100 m (4 sel) · N↑</div>'};
+new ResizeObserver(()=>{gp.style.top=$('left').style.top}).observe($('top'));gp.style.top=$('left').style.top;
+const GR={'Permukiman':['house'],'Komersial':['shop','market','koperasi','bengkel'],'Fasilitas umum':['balai','masjid','school','posyandu','paud','serbaguna','sampah','air'],'Industri':['gudang'],'Pertanian':['sawah','kebun'],'Ruang hijau':['tree','park'],'Jalan':['road']};
+const haOf=(a,s)=>a.reduce((x,t)=>x+(s[t]||0),0)*CELL_HA;
+function gst(){const land=(N*N-document.W_n)*CELL_HA;let sm=0,n=0;for(let i=0;i<N;i++)for(let j=0;j<N;j++){sm+=SLP[i][j];n++}
+ const dl=Object.entries(GR).map(([k,a])=>[k,haOf(a,cnt)-haOf(a,B0)]).filter(x=>Math.abs(x[1])>.001);
+ $('gst').innerHTML=`<div class="row"><span>Luas lahan darat</span><b>${land.toFixed(1)} ha</b></div><div class="row"><span>Panjang jalan</span><b>${(roadCells.length*.025).toFixed(2)} km</b></div><div class="row"><span>Kepadatan bruto</span><b>${fm(pop/land)} jiwa/ha</b></div><div class="row"><span>Lereng rata-rata</span><b>${(sm/n).toFixed(1)}%</b></div><div style="margin-top:4px"><b>Perubahan lahan vs awal</b></div>`+(dl.length?dl.map(([k,v])=>`<div class="row"><span>${k}</span><b style="color:${v>0?'#2f8f5b':'#d33'}">${v>0?'+':''}${v.toFixed(2)} ha</b></div>`).join(''):'<div style="color:var(--mu)">Belum ada perubahan</div>')}
+setInterval(gst,1000);gst();
+// alat ukur
+let mp=null,ml=null;const a0=act;act=c=>{if(tool==='measure'){if(painting||!c)return;measure(c);return}a0(c)};
+function measure(c){if(!mp){mp=c;$('mres').textContent='Titik A ('+c+'). Klik titik B.';return}const a=mp,b=c;mp=null;const di=Math.abs(a[0]-b[0]),dj=Math.abs(a[1]-b[1]);let bl=0,hp=0;for(let i=Math.min(a[0],b[0]);i<=Math.max(a[0],b[0]);i++)for(let j=Math.min(a[1],b[1]);j<=Math.max(a[1],b[1]);j++){const t=G[i][j];if(bltT(t))bl++;if(t==='house')hp++}
+ if(ml)S.remove(ml);ml=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a[0]+.5,.6,a[1]+.5),new THREE.Vector3(b[0]+.5,.6,b[1]+.5)]),new THREE.LineBasicMaterial({color:0xff2d55}));S.add(ml);
+ const s=`📏 Jarak ${Math.round(Math.hypot(di,dj)*25)} m · luas persegi ${((di+1)*(dj+1)*CELL_HA).toFixed(2)} ha · ${bl} bangunan · ≈${Math.round(hp*4*pop/Math.max(stat.cap,1))} jiwa · beda elevasi ${(E[b[0]][b[1]]-E[a[0]][a[1]]).toFixed(1)} m`;$('mres').textContent=s;toast(s)}
+const mbn=document.createElement('button');mbn.innerHTML='📏 Ukur jarak & luas';mbn.onclick=()=>{tool='measure';updZV();L.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===mbn))};L.insertBefore(mbn,L.children[1]);
+// laporan
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function repHTML(){const land=(N*N-document.W_n)*CELL_HA,pn=P.list[P.cur]?P.list[P.cur].name:'Proyek belum disimpan';let sm=0;for(const r of SLP)for(const v of r)sm+=v;
+ const y=2026+Math.floor(day/360),mo=Math.floor(day%360/30)+1,net=stat.inc+stat.tax-stat.up;
+ const rows=Object.entries(GR).map(([k,a])=>{const h=haOf(a,cnt),h0=haOf(a,B0);return`<tr><td>${k}</td><td>${h.toFixed(2)}</td><td>${(h/land*100).toFixed(1)}%</td><td>${h-h0>=0?'+':''}${(h-h0).toFixed(2)}</td></tr>`}).join('');
+ const ev=[],rc=[];const pr=(c,e,r)=>{if(c){ev.push(e);rc.push(r)}};
+ pr(X.cong>60,'Kemacetan tinggi ('+Math.round(X.cong)+'%).','Tambah ruas jalan lingkungan, perbaiki kualitas jalan, dan jaga konektivitas jaringan.');
+ pr(X.acc<55,'Aksesibilitas fasilitas rendah ('+Math.round(X.acc)+').','Tempatkan fasilitas umum di tepi jalan dekat permukiman yang jauh dari pusat desa.');
+ pr(stat.edu<.8,'Layanan pendidikan belum mencukupi ('+Math.round(stat.edu*100)+'%).','Bangun sekolah atau PAUD tambahan.');
+ pr(stat.hl<.8,'Layanan kesehatan belum mencukupi ('+Math.round(stat.hl*100)+'%).','Tambah posyandu atau pustu.');
+ pr(X.wdem>X.wsup,'Pasokan air bersih kurang.','Bangun menara air.');
+ pr(X.waste>100,'Beban sampah melebihi kapasitas.','Tambah tempat pengumpulan sampah.');
+ pr(X.flood>45,'Potensi genangan relatif tinggi ('+Math.round(X.flood)+').','Pertahankan sawah dan ruang hijau serta batasi lahan terbangun di dekat sungai.');
+ pr(stat.unemp>.3,'Pengangguran tinggi ('+Math.round(stat.unemp*100)+'%).','Kembangkan pasar, UMKM, pertanian, atau koperasi.');
+ pr(net<0,'Neraca anggaran harian defisit.','Tinjau tarif pajak atau kurangi biaya operasional.');
+ pr(stat.eqi<50,'Kualitas lingkungan rendah (EQI '+Math.round(stat.eqi)+').','Tambah pohon, taman, dan batasi industri.');
+ if(!ev.length){ev.push('Indikator utama berada pada kondisi baik.');rc.push('Pertahankan keseimbangan antara pertumbuhan, layanan, dan lingkungan.')}
+ return`<h2>Laporan Perencanaan Wilayah – GEO PLAN</h2><p><b>${esc(pn)}</b> · Waktu simulasi: Tahun ${y}, Bulan ${mo}, Hari ${day%30+1}<br><i>Seluruh angka adalah parameter simulasi (DATA SIMULASI), bukan data resmi BPS/BIG.</i></p>
+<h3>1. Deskripsi kawasan</h3><p>Desa Sei Mencirim, Kecamatan Sunggal, Kabupaten Deli Serdang, Sumatera Utara. Luas lahan darat model ≈ ${land.toFixed(1)} ha (1 sel ≈ 25×25 m). Permukiman mengelompok di sepanjang jaringan jalan, dengan pertanian dan perkebunan di bagian luar.</p>
+<h3>2. Kondisi geografis</h3><p>Dataran rendah landai. Elevasi model ilustratif ${emin.toFixed(1)}–${emax.toFixed(1)} mdpl (acuan 20–25 mdpl, belum memakai DEM nyata), lereng rata-rata ${(sm/(N*N)).toFixed(1)}%. Sungai melintasi bagian barat kawasan.</p>
+<h3>3. Penggunaan lahan</h3><table><tr><th>Kelas</th><th>Luas (ha)</th><th>%</th><th>Perubahan vs awal (ha)</th></tr>${rows}</table>
+<h3>4. Ekonomi</h3><p>Pendapatan/hari ${fm(stat.inc+stat.tax)}, biaya ${fm(stat.up)}, neraca ${net>=0?'+':''}${fm(net)} (Rp juta). Anggaran ${fm(budget)}. Lapangan kerja ${fm(stat.jobs)}, pengangguran ${Math.round(stat.unemp*100)}%.</p>
+<h3>5. Kependudukan</h3><p>Penduduk ${fm(pop)} jiwa (kapasitas ${fm(stat.cap)}), ≈${fm(pop/4)} rumah tangga, kepadatan bruto ${fm(pop/land)} jiwa/ha. Kesejahteraan ${Math.round(stat.happy)}/100. Pendidikan ${Math.round(stat.edu*100)}%, kesehatan ${Math.round(stat.hl*100)}%, air bersih ${Math.round(clamp(X.wsup/Math.max(X.wdem,1)*100))}%.</p>
+<h3>6. Transportasi dan lingkungan</h3><p>Konektivitas ${Math.round(X.conn)}%, aksesibilitas ${Math.round(X.acc)}, kemacetan ${Math.round(X.cong)}%, waktu tempuh ≈${X.tt.toFixed(0)} menit. Udara ${Math.round(X.air)}, air ${Math.round(X.wq)}, potensi genangan ${Math.round(X.flood)}, EQI ${Math.round(stat.eqi)}.</p>
+<h3>7. Evaluasi</h3><ul>${ev.map(e=>'<li>'+e+'</li>').join('')}</ul><h3>8. Rekomendasi pembangunan</h3><ul>${rc.map(e=>'<li>'+e+'</li>').join('')}</ul>`}
+function geo(){const lat0=3.56,lon0=98.6,dl=25/111320,dn=25/(111320*Math.cos(lat0*Math.PI/180)),f=[];for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j],w=W[i][j];if(!t&&!w&&!Z[i][j])continue;const x=lon0+i*dn,y=lat0-j*dl;f.push({type:'Feature',properties:{jenis:t||(w?'sungai':'kosong'),nama:t?D[t].n:(w?'Sungai':''),zona:Z[i][j]?ZN[Z[i][j]]:null,elevasi_mdpl:+E[i][j].toFixed(1),terhubung_jalan:bltT(t)?!!near(i,j):null,sel:[i,j]},geometry:{type:'Polygon',coordinates:[[[x,y],[x+dn,y],[x+dn,y-dl],[x,y-dl],[x,y]]]}})}return{type:'FeatureCollection',name:'GEO PLAN Sei Mencirim (DATA SIMULASI)',metadata:{catatan:'Koordinat ilustratif, bukan survei. 1 sel = 25 m.'},features:f}}
+async function dl(name,data){const d=window.claude&&window.claude.use?await window.claude.use('downloads'):null;if(d){try{await d.save({filename:name,data})}catch(e){if(!e||e.code!=='declined')toast('Gagal menyimpan'+(e&&e.code?': '+e.code:''))}return}try{const u=URL.createObjectURL(data),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1500);toast('Mengunduh '+name)}catch(e){toast('Unduhan tidak tersedia')}}
+const rp=document.createElement('div');rp.id='rep';rp.className='pn';rp.style.cssText='display:none;inset:70px 6% 20px 6%;overflow:auto;padding:14px 22px;z-index:20';document.body.appendChild(rp);
+rp.innerHTML='<div class="nb" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button id="rpr">🖨️ Cetak / PDF</button><button id="rph">⬇ Laporan (.html)</button><button id="rpp">🖼️ Ekspor PNG</button><button id="rpg">🌐 Ekspor GeoJSON</button><span style="flex:1"></span><button id="rpx">✕ Tutup</button></div><div id="rpb"></div>';
+$('rpx').onclick=()=>rp.style.display='none';
+$('rpr').onclick=()=>{try{window.print()}catch(e){}toast('Jika dialog cetak tidak muncul, unduh laporan (.html) lalu cetak ke PDF dari peramban')};
+$('rph').onclick=()=>dl('laporan-geoplan.html',new Blob(['<!DOCTYPE html><html lang="id"><meta charset="utf-8"><title>Laporan GEO PLAN</title><style>body{font:14px system-ui;max-width:800px;margin:24px auto;padding:0 16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:3px 7px;text-align:left}</style><body>'+repHTML()+'</body></html>'],{type:'text/html'}));
+$('rpp').onclick=async()=>{R.render(S,cam);const b=await new Promise(r=>R.domElement.toBlob(r,'image/png'));if(b)dl('geoplan-sei-mencirim.png',b)};
+$('rpg').onclick=()=>dl('geoplan-sei-mencirim.geojson.json',new Blob([JSON.stringify(geo())],{type:'application/json'}));
+const rb4=document.createElement('button');rb4.textContent='📄 Laporan & Ekspor';rb4.onclick=()=>{$('rpb').innerHTML=repHTML();rp.style.display='block'};$('top').insertBefore(rb4,$('sv'));
+</script>
+<script>
+// ===== PERBAIKAN TAHAP 4: keseimbangan & kepadatan =====
+Object.assign(D.house,{up:.35});Object.assign(D.sawah,{inc:.8,up:.3});Object.assign(D.kebun,{inc:1.2,up:.6});Object.assign(D.shop,{inc:3,up:1.5});Object.assign(D.market,{inc:14,up:6});
+Object.assign(D.koperasi,{inc:3,up:1.5});Object.assign(D.bengkel,{inc:4,up:1.5});Object.assign(D.gudang,{inc:10,up:6});Object.assign(D.balai,{up:4.5});Object.assign(D.masjid,{up:3});Object.assign(D.school,{up:6});
+Object.assign(D.posyandu,{up:4.5});Object.assign(D.paud,{up:3});Object.assign(D.serbaguna,{up:4});Object.assign(D.sampah,{up:1.5});Object.assign(D.air,{up:2.5});Object.assign(D.park,{up:.8});Object.assign(D.road,{up:.08});
+const rc2=recalc;recalc=()=>{rc2();stat.tax*=.65;stat.eqi=clamp(stat.eqi-18-X.flood*.25)};
+MS[5]=['EQI ≥ 75 dan anggaran > 10.000',()=>stat.eqi>=75&&budget>10000];
+const g1=genInit;genInit=()=>{g1();
+ for(const j of[14,20])for(let i=17;i<=27;i++)if(!W[i][j]&&[null,'house','tree'].includes(G[i][j])){set(i,j,'road');setZone(i,j,null)}
+ for(let i=13;i<=32;i++)for(let j=9;j<=25;j++){if(W[i][j]||![null,'tree'].includes(G[i][j])||!near(i,j)||hs(i,j,11)>.85)continue;set(i,j,'house');setZone(i,j,'res')}
+ recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[]};
+if(!(P.cur&&P.list[P.cur]))resetCity();
+</script>
+<script>
+// penyeimbangan akhir: biaya operasional lebih ringan, pajak kembali normal
+const rc3=recalc;recalc=()=>{rc3();stat.up*=.62;stat.tax/=.65};recalc();
+</script>
+<script>
+// ===== TRANSPORTASI + TOPOGRAFI + TAHAP 5 =====
+(()=>{let a=1e9,b=-1e9;E.forEach(r=>r.forEach(v=>{a=Math.min(a,v);b=Math.max(b,v)}));E.forEach(r=>r.forEach((v,j,x)=>{x[j]=20.5+(v-a)/(b-a)*4}))})();
+emin=20.5;emax=24.5;const E0=E.map(r=>r.slice());
+function recSlope(){const e=(a,b)=>E[Math.max(0,Math.min(N-1,a))][Math.max(0,Math.min(N-1,b))];for(let i=0;i<N;i++)for(let j=0;j<N;j++)SLP[i][j]=Math.hypot(e(i+1,j)-e(i-1,j),e(i,j+1)-e(i,j-1))/50*100}recSlope();
+let TK=.2,tcount=0,fcount=0,pol=[],ach={},lvl=0;
+const ht=(i,j)=>E[i]&&E[i][j]!==undefined?(E[i][j]-emin)*TK:0;
+// ---- terrain 3D mengikuti elevasi
+let tm=null;
+function buildTerrain(){if(tm){S.remove(tm);tm.geometry.dispose()}
+ const H=[],CL=[],c=new THREE.Color();
+ for(let x=0;x<=N;x++){H[x]=[];CL[x]=[];for(let z=0;z<=N;z++){let s=0,n=0,wn=0;for(const[a,b]of[[x-1,z-1],[x,z-1],[x-1,z],[x,z]])if(a>=0&&b>=0&&a<N&&b<N){s+=ht(a,b);n++;if(W[a][b])wn++}
+  H[x][z]=.2+s/n-(wn?.2+.04*wn:0);const hh=hs(x,z,2);if(wn)c.setHSL(.12,.4,.6);else c.setHSL(.27+hh*.03,.5,.48+Math.min(.14,s/n*.2)+hh*.04);CL[x][z]=[c.r,c.g,c.b]}}
+ const P_=[],C_=[],I=[],ix=(x,z)=>x*(N+1)+z;
+ for(let x=0;x<=N;x++)for(let z=0;z<=N;z++){P_.push(x,H[x][z],z);C_.push(...CL[x][z])}
+ for(let x=0;x<N;x++)for(let z=0;z<N;z++){const a=ix(x,z),b=ix(x+1,z),d=ix(x,z+1),e=ix(x+1,z+1);I.push(a,d,b,b,d,e)}
+ const wall=(x1,z1,x2,z2)=>{const k=P_.length/3;P_.push(x1,H[x1][z1],z1,x2,H[x2][z2],z2,x1,-.1,z1,x2,-.1,z2);for(let q=0;q<4;q++)C_.push(.54,.42,.29);I.push(k,k+2,k+1,k+1,k+2,k+3)};
+ for(let k=0;k<N;k++){wall(k,0,k+1,0);wall(k,N,k+1,N);wall(0,k,0,k+1);wall(N,k,N,k+1)}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P_,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C_,3));g.setIndex(I);g.computeVertexNormals();
+ tm=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));tm.receiveShadow=true;S.add(tm);if(ground)ground.visible=false}
+function applyH(){for(let i=0;i<N;i++)for(let j=0;j<N;j++){if(M[i][j])M[i][j].position.y=ht(i,j);if(ZM[i][j])ZM[i][j].position.y=.235+ht(i,j)}}
+const RM=Array.from({length:N},()=>Array(N).fill(false));
+function mainVis(i,j){const g=M[i][j];if(!g||W[i][j])return;bx(g,1,.012,1,0x3d4047,0,.252,0);bx(g,.05,.014,.3,0xf2c14e,0,.262,0)}
+const s1=set;set=(i,j,t)=>{s1(i,j,t);if(M[i][j])M[i][j].position.y=ht(i,j);if(!t)RM[i][j]=false;else if(t==='road'&&RM[i][j])mainVis(i,j)};
+const sz1=setZone;setZone=(i,j,z)=>{sz1(i,j,z);if(ZM[i][j])ZM[i][j].position.y=.235+ht(i,j)};
+const bg1=buildGround;buildGround=()=>{bg1();ground.visible=false;buildTerrain()};
+pick=function(e){ms.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(ms,cam);let y=.2,c=null;for(let k=0;k<3;k++){pl.constant=-y;if(!ray.ray.intersectPlane(pl,pt))return c;const i=Math.floor(pt.x),j=Math.floor(pt.z);if(i<0||j<0||i>=N||j>=N)return k?c:null;c=[i,j];y=.2+ht(i,j)}return c};
+drawLayer=function(){if(LYk==='off'){ov.visible=false;return}FL=facL();const m=new THREE.Matrix4(),f=LY[LYk].f;let n=0;for(let i=0;i<N;i++)for(let j=0;j<N;j++,n++){const c=f(i,j);if(c){m.makeRotationX(-Math.PI/2);m.setPosition(i+.5,.3+ht(i,j),j+.5);ov.setMatrixAt(n,m);ov.setColorAt(n,c.isColor?c:new THREE.Color(c))}else ov.setMatrixAt(n,zero)}ov.instanceMatrix.needsUpdate=true;ov.instanceColor.needsUpdate=true;ov.visible=true};
+const sa=stepAg;stepAg=(a,dt)=>{if(!roadCells.length)return;sa(a,dt);a.g.position.y+=ht(Math.floor(a.g.position.x),Math.floor(a.g.position.z))};
+function terra(c){const[i,j]=c;if(budget<20)return toast('Anggaran tidak cukup');budget-=20;tcount++;const d=tool==='tr:up'?.5:tool==='tr:down'?-.5:0;
+ for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){const x=i+a,y=j+b;if(x<0||y<0||x>=N||y>=N||W[x][y])continue;const f=Math.max(0,1-Math.hypot(a,b)/2.5);if(tool==='tr:flat')E[x][y]+=(E[i][j]-E[x][y])*f*.6;else E[x][y]=Math.max(20,Math.min(25,E[x][y]+d*f))}
+ recSlope();buildTerrain();applyH();drawLayer();recalc()}
+gp.querySelector('select').insertAdjacentHTML('beforebegin','<div>Terrain: <select id="tmode" style="width:auto;margin:0 0 6px"><option value=".2">Alami (model ilustratif)</option><option value="0">Datar (flat)</option><option value=".45">Alami \u00d72 (diperbesar)</option></select></div>');
+$('tmode').onchange=()=>{TK=+$('tmode').value;buildTerrain();applyH();drawLayer()};
+// ---- transportasi & infrastruktur
+Object.assign(D,{halte:{n:'Halte / Titik Angkutan',e:'\ud83d\ude8f',c:120,up:2,jobs:1},terminal:{n:'Terminal Angkutan Desa',e:'\ud83d\ude8c',c:350,up:5,jobs:4},parkir:{n:'Area Parkir',e:'\ud83c\udd7f\ufe0f',c:90,up:.5},lampu:{n:'Lampu Jalan',e:'\ud83d\udca1',c:25,up:.1},trotoar:{n:'Trotoar / Pedestrian',e:'\ud83d\udeb6',c:20,up:.05},drainase:{n:'Drainase / Saluran',e:'\u3030\ufe0f',c:30,up:.2,env:.05}});
+['halte','terminal','parkir','lampu','trotoar','drainase'].forEach(k=>ZT[k]='grn');Object.assign(LC,{halte:'#3f8fd9',terminal:'#3f8fd9',parkir:'#888',lampu:'#f2c14e',trotoar:'#bbb',drainase:'#4a90b8'});
+const mk1=mk;mk=(t,i,j)=>{const g=new THREE.Group();
+ if(t==='halte'){bx(g,.5,.05,.3,0x4a7fa8,0,.62,0);cy(g,.025,.4,0x666666,-.22,.4,-.1);cy(g,.025,.4,0x666666,.22,.4,-.1);bx(g,.4,.06,.1,0x8a5a3c,0,.3,.1);bx(g,.3,.2,.02,0xf2c14e,0,.45,-.14)}
+ else if(t==='terminal'){bx(g,.95,.05,.7,0x3a7d5a,0,.75,0);for(const x of[-.4,.4])cy(g,.04,.5,0x777777,x,.5,-.25);bx(g,.9,.04,.7,0x888888,0,.22,0);bx(g,.5,.25,.2,0xf2c14e,-.2,.37,.1);bx(g,.3,.22,.18,0x3f8fd9,.3,.35,.1)}
+ else if(t==='parkir'){bx(g,.96,.03,.96,0x8a8f96,0,.215,0);for(let k=0;k<3;k++)bx(g,.02,.01,.4,0xffffff,-.3+k*.3,.235,0);bx(g,.2,.12,.32,[0xd33333,0x3366cc][(i+j)%2],-.15,.3,0)}
+ else if(t==='lampu'){cy(g,.025,.7,0x444444,.35,.55,.35);sp(g,.07,0xffe066,.35,.95,.35)}
+ else if(t==='trotoar'){bx(g,.96,.07,.96,0xcfcfc8,0,.235,0);for(let k=0;k<4;k++)bx(g,.01,.01,.96,0xaaaaaa,-.36+k*.24,.275,0)}
+ else if(t==='drainase'){bx(g,.96,.05,.96,0x6f7f8a,0,.225,0);bx(g,.3,.03,.96,0x4a90b8,0,.25,0);for(let k=0;k<4;k++)bx(g,.34,.03,.04,0x3a4048,0,.265,-.36+k*.24)}
+ else return mk1(t,i,j);g.position.set(i+.5,0,j+.5);return g};
+function syncPT(){const want=Math.min(10,cnt.halte*2+cnt.terminal*4),cur=ag.filter(a=>a.pt);while(cur.length>want){const a=cur.pop();S.remove(a.g);ag.splice(ag.indexOf(a),1)}
+ while(cur.length<want){const g=new THREE.Group();bx(g,.42,.17,.2,0xf2c14e,0,.14,0);bx(g,.3,.1,.18,0x3f8fd9,0,.25,0);S.add(g);const a={g,bike:true,a:null,b:null,t:1,sp:1.5,pt:true};ag.push(a);cur.push(a)}}
+const rc5=recalc;recalc=()=>{rc5();let mc=0;for(const r of RM)for(const v of r)if(v)mc++;X.mc=mc;X.ptr=Math.min(35,cnt.halte*5+cnt.terminal*12);X.pk=Math.min(12,cnt.parkir*3);
+ X.cong=clamp(X.cong*roadCells.length/(roadCells.length+mc*.8)*(1-(X.ptr+X.pk)/100));X.tt=8*(1+X.cong/50)*(1-X.ptr/300);
+ X.acc=clamp(X.acc+Math.min(10,cnt.trotoar*.15)+Math.min(8,cnt.halte*1.5));
+ let low=0;for(let i=0;i<N;i++)for(let j=0;j<N;j++)if(bltT(G[i][j])&&E[i][j]<emin+1.2)low++;
+ X.flood=clamp(X.flood+low/Math.max(1,N*N-document.W_n)*120-cnt.drainase*2.2);stat.happy=clamp(stat.happy+Math.min(5,cnt.lampu*.25));
+ for(const p of pol)if(day<p.until){stat.inc+=p.ef.inc||0;stat.happy=clamp(stat.happy+(p.ef.happy||0));stat.eqi=clamp(stat.eqi+(p.ef.eqi||0));X.flood=clamp(X.flood+(p.ef.flood||0))}
+ syncPT()};
+// ---- tombol alat baru
+let lastBtn=[...L.children].find(b=>b.innerHTML.includes('Menara Air Bersih'));
+function addTool(k,e,n,c){const b=document.createElement('button');b.innerHTML=e+' '+n+(c?' <small>'+c+'</small>':'');b.onclick=()=>{tool=k;updZV();L.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};lastBtn.after(b);lastBtn=b}
+['halte','terminal','parkir','lampu','trotoar','drainase'].forEach(k=>addTool(k,D[k].e,D[k].n,D[k].c));
+addTool('upg','\ud83d\udee3\ufe0f','Jadikan Jalan Utama',20);addTool('tr:up','\u26f0\ufe0f','Naikkan tanah',20);addTool('tr:down','\ud83d\udd73\ufe0f','Turunkan tanah',20);addTool('tr:flat','\u25ad','Ratakan tanah',20);
+const a2=act;act=c=>{if(!c)return;const[i,j]=c;
+ if(tool==='upg'||tool.startsWith('tr:')){if(painting)return;
+  if(tool==='upg'){if(G[i][j]!=='road')return toast('Pilih sel jalan');if(RM[i][j])return toast('Sudah jalan utama');if(W[i][j])return toast('Jembatan tidak dapat ditingkatkan');if(budget<20)return toast('Anggaran tidak cukup');budget-=20;RM[i][j]=true;mainVis(i,j);recalc();return}
+  return terra(c)}
+ if(['halte','terminal','parkir','lampu','trotoar'].includes(tool)&&!G[i][j]&&!W[i][j]&&!near(i,j))return toast('Harus berada di tepi jalan');
+ a2(c)};
+const g2=genInit;genInit=()=>{g2();for(let k=0;k<N;k++){if(G[k][17]==='road'){RM[k][17]=true;mainVis(k,17)}if(G[22][k]==='road'){RM[22][k]=true;mainVis(22,k)}}
+ for(const[i,j,t]of[[20,15,'halte'],[24,19,'halte']])if(!W[i][j]&&[null,'house','tree'].includes(G[i][j]))set(i,j,t);
+ recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[];lvl=calcLv()};
+// ---- level, misi, pencapaian, kebijakan
+const LV=[[0,'Desa Awal'],[450,'Desa Berkembang'],[600,'Desa Maju'],[800,'Desa Mandiri'],[1000,'Desa Unggul']];
+function calcLv(){let l=0;LV.forEach((x,k)=>{if(pop>=x[0]&&(k<2||stat.happy>=60))l=k});return l}
+MS.length=0;MS.push(['Bangun 8 rumah baru, jaringan jalan terhubung \u2265 95%',()=>cnt.house-B0.house>=8&&X.conn>=95],['Kembangkan pasar desa: tambah 1 pasar',()=>cnt.market>B0.market],['Tambah 1 sekolah/PAUD dan 1 posyandu',()=>cnt.school+cnt.paud>B0.school+B0.paud&&cnt.posyandu>B0.posyandu],['Air bersih: 3 menara air, pasokan \u2265 kebutuhan',()=>cnt.air>=3&&X.wsup>=X.wdem],['Kembangkan pertanian: +8 sawah/kebun',()=>cnt.sawah+cnt.kebun-B0.sawah-B0.kebun>=8],['Kurangi pencemaran: beban sampah < 80%, udara \u2265 80',()=>X.waste<80&&X.air>=80],['Transportasi: tambah 1 halte dan 1 terminal',()=>cnt.halte>B0.halte&&cnt.terminal>=1],['Bangun 6 drainase dan 5 lampu jalan',()=>cnt.drainase>=6&&cnt.lampu>=5],['Penduduk \u2265 600 dan kesejahteraan \u2265 85',()=>pop>=600&&stat.happy>=85],['Seimbangkan: EQI \u2265 75, anggaran > 10.000, genangan < 35',()=>stat.eqi>=75&&budget>10000&&X.flood<35],['Zonai \u2265 95% lahan non-air',()=>zoneCount()/(N*N-document.W_n)>=.95]);
+const AC=[['\ud83c\udfd8\ufe0f Kampung Padat','150 rumah',()=>cnt.house>=150],['\ud83e\uddfa Pasar Ramai','2 pasar',()=>cnt.market>=2],['\ud83d\udcda Melek Huruf','3 sekolah/PAUD',()=>cnt.school+cnt.paud>=3],['\ud83c\udf3f Hijau Asri','EQI \u2265 80',()=>stat.eqi>=80],['\ud83d\udcc5 Tahun Pertama','bertahan 1 tahun',()=>day>=360],['\ud83d\udcb0 Kas Sehat','anggaran \u2265 20.000',()=>budget>=20000],['\ud83d\ude8c Jaringan Lengkap','terminal, halte, 5 lampu',()=>cnt.terminal>=1&&cnt.halte>=1&&cnt.lampu>=5],['\u26f0\ufe0f Insinyur Tanah','ubah topografi 3\u00d7',()=>tcount>=3],['\ud83c\udf0a Tahan Banjir','selamat dari banjir simulasi',()=>fcount>=1]];
+const ev1=ev;ev=s=>{if(String(s).includes('Banjir'))fcount++;ev1(s)};
+const tk1=tick;tick=()=>{tk1();pol=pol.filter(p=>day<p.until);const l=calcLv();if(l>lvl){lvl=l;budget+=1000;ev('\ud83c\udf96\ufe0f Naik level: '+LV[l][1]+' (+Rp 1000 jt)')}AC.forEach(([n,d,f])=>{if(!ach[n]&&f()){ach[n]=1;budget+=200;toast('\ud83c\udfc5 Pencapaian: '+n+' (+200)')}})};
+const PL=[['\ud83c\udf3e Subsidi Pertanian',300,90,{inc:35},'Pendapatan +35/hari'],['\ud83d\udecd\ufe0f Insentif UMKM',350,90,{inc:28},'Pendapatan +28/hari'],['\ud83c\udf93 Beasiswa Pendidikan',400,120,{happy:6},'Kesejahteraan +6'],['\ud83d\udc89 Kampanye Kesehatan',300,120,{happy:5},'Kesejahteraan +5'],['\ud83c\udf33 Gerakan Hijau',250,150,{eqi:7},'EQI +7'],['\ud83e\uddf9 Kerja Bakti Drainase',200,120,{flood:-12},'Potensi genangan -12']];
+const pm=document.createElement('div');pm.id='pm';pm.className='pn';pm.style.cssText='display:none;left:50%;top:30%;transform:translateX(-50%);padding:14px 18px;z-index:30;width:min(360px,90%)';document.body.appendChild(pm);
+function openPol(k){const[n,c,d,ef,desc]=PL[k],net=stat.inc+stat.tax-stat.up,row=(l,a,b)=>`<tr><td>${l}</td><td>${a}</td><td>${b}</td></tr>`;
+ pm.innerHTML=`<b>${n}</b><p>Biaya Rp ${c} jt \u00b7 durasi ${d} hari<br>${desc}</p><table style=\"width:100%\">${row('','Sebelum','Sesudah')}${row('Neraca/hari',fm(net),fm(net+(ef.inc||0)))}${row('Kesejahteraan',Math.round(stat.happy),Math.round(clamp(stat.happy+(ef.happy||0))))}${row('EQI',Math.round(stat.eqi),Math.round(clamp(stat.eqi+(ef.eqi||0))))}${row('Genangan',Math.round(X.flood),Math.round(clamp(X.flood+(ef.flood||0))))}</table><div style=\"margin-top:8px;display:flex;gap:6px\"><button id=\"pmo\">Terapkan</button><button id=\"pmc\">Batal</button></div>`;pm.style.display='block';
+ $('pmc').onclick=()=>pm.style.display='none';$('pmo').onclick=()=>{if(budget<c)return toast('Anggaran tidak cukup');budget-=c;pol=pol.filter(p=>p.n!==n);pol.push({n,until:day+d,ef});pm.style.display='none';recalc();toast('Kebijakan diterapkan: '+n)}}
+const p5=document.createElement('div');p5.id='p5';p5.className='pn';p5.style.cssText='right:270px;width:245px;padding:8px;font-size:12px;max-height:75%;overflow:auto;display:none';document.body.appendChild(p5);
+p5.innerHTML='<b>\ud83c\udfc5 Level, Kebijakan & Pencapaian</b><div id="lvb" style="margin:4px 0"></div><b>Kebijakan (lihat dampak sebelum terapkan)</b><div id="plb" style="display:flex;flex-direction:column;gap:3px;margin:4px 0"></div><div id="pla"></div><b>Transportasi</b><div id="trb" style="margin:3px 0 6px"></div><b>Pencapaian</b><div id="acb" style="margin:3px 0 6px"></div><b>Grafis</b><br><select id="gq"><option value="high">Tinggi</option><option value="medium" selected>Sedang</option><option value="low">Rendah</option></select> <label><input type="checkbox" id="dn"> siang\u2013malam</label>';
+PL.forEach((p,k)=>{const b=document.createElement('button');b.textContent=p[0]+' ('+p[1]+')';b.onclick=()=>openPol(k);$('plb').appendChild(b)});
+$('gq').onchange=()=>{const v=$('gq').value;sun.castShadow=v!=='low';R.setPixelRatio(v==='low'?1:Math.min(devicePixelRatio,v==='high'?2:1.5));const s=v==='high'?2048:1024;if(sun.shadow.mapSize.x!==s){sun.shadow.mapSize.set(s,s);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}rs()};
+let dn=false;$('dn').onchange=()=>{dn=$('dn').checked;if(!dn){sun.intensity=.8;sun.color.set(0xfff2d6);S.background.set(0xa9d8f0)}};
+(function lp(){requestAnimationFrame(lp);if(hv.visible&&hc)hv.position.y=.3+ht(hc[0],hc[1]);if(dn){const k=Math.max(0,Math.sin(performance.now()/1000/90*6.283));sun.intensity=.2+.65*k;sun.color.setHSL(.1,.6,.6+.3*k);S.background.setHSL(.58,.55,.2+.55*k)}})();
+const b5=document.createElement('button');b5.textContent='\ud83c\udfc5 Kebijakan';b5.onclick=()=>{p5.style.display=p5.style.display==='none'?'block':'none'};$('top').insertBefore(b5,$('sv'));
+const lvs=document.createElement('span');lvs.style.fontWeight='600';$('top').insertBefore(lvs,$('sv'));
+setInterval(()=>{p5.style.top=$('left').style.top;const n=LV[lvl+1];lvs.textContent='\ud83c\udf96\ufe0f '+LV[lvl][1];
+ $('lvb').innerHTML=`Level ${lvl+1}: <b>${LV[lvl][1]}</b>`+(n?`<br>Berikutnya: ${n[1]} (penduduk \u2265 ${n[0]}${lvl>=1?', kesejahteraan \u2265 60':''})`:'<br>Level tertinggi');
+ $('pla').innerHTML=pol.length?'<i>Aktif:</i> '+pol.map(p=>`${p.n} (${Math.max(0,p.until-day)} hr)`).join(', '):'<i>Belum ada kebijakan aktif</i>';
+ $('trb').innerHTML=`Jalan utama ${X.mc||0} ruas \u00b7 halte ${cnt.halte} \u00b7 terminal ${cnt.terminal} \u00b7 angkot aktif ${ag.filter(a=>a.pt).length}<br>Relief kemacetan angkutan+parkir: ${Math.round((X.ptr||0)+(X.pk||0))}%`;
+ $('acb').innerHTML=AC.map(([n,d])=>`<div style=\"opacity:${ach[n]?1:.45}\">${ach[n]?'\u2705':'\u2b1c'} ${n} <small>\u2013 ${d}</small></div>`).join('')},1000);
+// simpan / muat / reset data tambahan
+const sv2=save;save=a=>{sv2(a);const o=P.list[P.cur];if(!o)return;o.G=o.G.map(r=>r.slice());o.Z=o.Z.map(r=>r.slice());o.x=o.x||{};const rl=[];RM.forEach((r,i)=>r.forEach((v,j)=>v&&rl.push([i,j])));Object.assign(o.x,{E:E.map(r=>r.map(v=>+v.toFixed(2))),RM:rl,pol,ach,lvl,tc:tcount,fc:fcount});wrP()};
+const ap2=applyP;applyP=s=>{const x=s.x||{};(x.E||E0).forEach((r,i)=>r.forEach((v,j)=>E[i][j]=v));recSlope();buildTerrain();RM.forEach(r=>r.fill(false));ap2(s);(x.RM||[]).forEach(([i,j])=>{RM[i][j]=true;mainVis(i,j)});pol=x.pol||[];ach=x.ach||{};tcount=x.tc||0;fcount=x.fc||0;applyH();recalc();lvl=x.lvl!=null?x.lvl:calcLv()};
+const rc6=resetCity;resetCity=()=>{E0.forEach((r,i)=>r.forEach((v,j)=>E[i][j]=v));recSlope();rc6();pol=[];ach={};tcount=fcount=0;lvl=calcLv()};
+// panduan awal
+let seen=false;try{seen=localStorage.getItem('gp_tut')}catch(e){}
+function tut(){pm.innerHTML='<b>\ud83d\udc4b Selamat datang di GEO PLAN</b><ul style=\"padding-left:18px;margin:6px 0\"><li>Klik kiri membangun, klik kanan + geser memutar, Shift + geser menggeser, roda untuk zoom.</li><li>Bangun rumah dan fasilitas di tepi jalan, dan sesuaikan dengan zonasi.</li><li>Pantau panel kanan: penduduk, anggaran, lingkungan, dan misi.</li><li>Buka \ud83d\uddfa\ufe0f Layer GIS, \ud83c\udfc5 Kebijakan, dan \ud83d\udcc4 Laporan dari panel dan topbar.</li><li>Semua angka adalah DATA SIMULASI.</li></ul><button id=\"pmc\">Mulai</button>';pm.style.display='block';$('pmc').onclick=()=>{pm.style.display='none';try{localStorage.setItem('gp_tut','1')}catch(e){}}}
+// mulai ulang dengan semua pembaruan
+buildTerrain();if(P.cur&&P.list[P.cur])loadP(P.cur);else resetCity();lvl=calcLv();if(!seen)tut();
+
+</script>
+<script>
+// ===== PERLUASAN WILAYAH, LALU LINTAS DETAIL, PELAJARAN & PANDUAN =====
+dist=62;cu();
+R.shadowMap.enabled=false;S.children.filter(o=>o.isHemisphereLight).forEach(o=>{o.groundColor.set(0xe3ead0);o.intensity=1.05});sun.intensity=.7;
+Object.assign(D.sawah,{jobs:.6,inc:.3,up:.15,env:.015});Object.assign(D.kebun,{jobs:.6,inc:.4,up:.25,env:.02});D.house.env=-.05;D.kebun.n='Kebun Sawit / Karet';
+D.pabrik={n:'Pabrik',e:'\ud83c\udfd7\ufe0f',c:600,jobs:14,inc:14,env:-.9,up:8};ZT.pabrik='ind';LC.pabrik='#7b6fd0';GR['Industri'].push('pabrik');
+LY.ind.f=(i,j)=>['gudang','bengkel','pabrik'].includes(G[i][j])?'#7b6fd0':Z[i][j]==='ind'?'#d9d4f5':null;
+lastBtn=[...L.children].find(b=>b.innerHTML.includes('Gudang / Industri'))||lastBtn;addTool('pabrik',D.pabrik.e,D.pabrik.n,D.pabrik.c);
+
+const ns=m=>{m.castShadow=false;m.receiveShadow=false;return m};
+const ab=(g,w,h,d,c,x,y,z)=>ns(bx(g,w,h,d,c,x,y,z));
+const WG=new THREE.CylinderGeometry(.05,.05,.04,10);WG.rotateZ(Math.PI/2);const WM=mat(0x1f1f1f),SG=new THREE.SphereGeometry(.045,8,6);
+const wheel=(g,x,y,z,s=1)=>{const m=new THREE.Mesh(WG,WM);m.position.set(x,y*s,z);m.scale.set(1,s,s);g.add(m)};
+const pk=a=>a[Math.floor(Math.random()*a.length)];
+const head=(g,c,x,y,z)=>{const m=new THREE.Mesh(SG,mat(c));m.position.set(x,y,z);g.add(m)};
+function mkMoto(){const g=new THREE.Group(),c=pk([0xd33333,0x2255cc,0x222222,0xeeeeee,0xf2a93b]);
+ wheel(g,0,.06,.13);wheel(g,0,.06,-.13);ab(g,.06,.06,.3,c,0,.12,0);ab(g,.07,.03,.12,0x222222,0,.16,-.05);ab(g,.18,.015,.015,0x333333,0,.2,.12);ab(g,.03,.03,.03,0xffee88,0,.16,.17);ab(g,.04,.03,.02,0xff3333,0,.13,-.17);
+ ab(g,.08,.12,.06,pk([0x3a6ea5,0xc0504d,0x6a994e,0xf2c14e]),0,.25,-.04);head(g,pk([0xf0f0f0,0x333333,0xd33333]),0,.35,-.03);g.scale.setScalar(1.5);return g}
+function mkCar(){const g=new THREE.Group(),c=pk([0xd9d9d9,0x2b4a8b,0xb8312f,0x222222,0xe8c547,0x3a7d5a]);
+ ab(g,.2,.08,.42,c,0,.11,0);ab(g,.17,.07,.2,0xaed4f0,0,.18,-.03);ab(g,.18,.015,.19,c,0,.22,-.03);for(const[x,z]of[[-.1,.13],[.1,.13],[-.1,-.13],[.1,-.13]])wheel(g,x,.05,z,1.1);
+ for(const x of[-.06,.06]){ab(g,.04,.025,.01,0xffee88,x,.12,.21);ab(g,.04,.025,.01,0xff3333,x,.12,-.21)}g.scale.setScalar(1.5);return g}
+function mkBus(){const g=new THREE.Group();ab(g,.22,.13,.52,0xf2c14e,0,.13,0);ab(g,.225,.04,.52,0x2a6fb0,0,.09,0);ab(g,.225,.05,.4,0xaed4f0,0,.18,-.02);ab(g,.2,.02,.5,0xf2c14e,0,.225,0);ab(g,.08,.03,.02,0xffffff,0,.25,.2);
+ for(const[x,z]of[[-.11,.16],[.11,.16],[-.11,-.16],[.11,-.16]])wheel(g,x,.055,z,1.15);g.scale.setScalar(1.5);return g}
+function mkPed(kid){const g=new THREE.Group(),c=pk([0xd33333,0x3a6ea5,0xf2c14e,0x3a9d5a,0xffffff]);ab(g,.06,.1,.04,kid?0xffffff:c,0,.14,0);head(g,pk([0xe0b090,0xc99a76,0xf0c8a0]),0,.23,0);ab(g,.022,.07,.025,0x3b4a6b,-.016,.05,0);ab(g,.022,.07,.025,0x3b4a6b,.016,.05,0);
+ if(kid)ab(g,.05,.07,.02,0xd33333,0,.15,-.03);else if(Math.random()<.3)ab(g,.08,.012,.08,0xf2c14e,0,.27,0);g.scale.setScalar(kid?1.2:1.5);return g}
+function syncPT(){for(const a of ag.slice())if(!a.kind){S.remove(a.g);ag.splice(ag.indexOf(a),1)}
+ const rl=roadCells.length,want={ped:Math.min(28,Math.round(pop/18)),bike:Math.min(50,Math.round(rl/6)),car:Math.min(22,Math.round(rl/14)),pt:Math.min(10,cnt.halte*2+cnt.terminal*4)};
+ const mkf={ped:()=>mkPed(Math.random()<.3),bike:mkMoto,car:mkCar,pt:mkBus},spd={ped:.7,bike:2.1,car:1.8,pt:1.4};
+ for(const k in want){const cur=ag.filter(a=>a.kind===k);while(cur.length>want[k]){const a=cur.pop();S.remove(a.g);ag.splice(ag.indexOf(a),1)}
+  while(cur.length<want[k]){const g=mkf[k]();S.add(g);const a={g,kind:k,pt:k==='pt',bike:k!=='ped',a:null,b:null,t:1,sp:spd[k]};ag.push(a);cur.push(a)}
+  cur.forEach(a=>a.sp=spd[k]*(1-(X.cong||0)/200))}}
+// terminal detail + detail rumah
+function termMesh(i,j){const g=new THREE.Group();bx(g,1,.06,.8,0x3a7d5a,0,.82,0);for(const x of[-.45,.45])for(const z of[-.32,.32])cy(g,.03,.55,0x777777,x,.52,z);bx(g,.98,.03,.78,0x9aa0a6,0,.24,0);
+ for(let k=0;k<4;k++)ab(g,.02,.01,.7,0xffffff,-.36+k*.24,.26,0);const b1=mkBus();b1.position.set(-.25,.02,-.05);g.add(b1);const b2=mkBus();b2.position.set(.25,.02,.1);b2.rotation.y=.12;g.add(b2);
+ bx(g,.5,.12,.02,0xf2c14e,0,.92,.4);bx(g,.3,.04,.08,0x8a5a3c,.1,.3,.36);g.position.set(i+.5,0,j+.5);return g}
+function factoryMesh(i,j){const g=new THREE.Group();bx(g,.95,.38,.8,0xb7bcc4,0,.39,0);for(let k=0;k<3;k++){bx(g,.28,.16,.8,0x8a929c,-.31+k*.31,.66,0);bx(g,.28,.1,.02,0xaed4f0,-.31+k*.31,.62,.41)}
+ for(const[x,z]of[[-.3,-.28],[.05,-.28]]){cy(g,.07,.8,0x9c4a3a,x,.6,z);sp(g,.11,0xe4e4e4,x,1.1,z);sp(g,.08,0xf0f0f0,x+.08,1.28,z)}
+ bx(g,.55,.1,.16,0x666b73,0,.25,.48);bx(g,.2,.14,.12,0xf2a93b,.3,.3,.5);g.position.set(i+.5,0,j+.5);return g}
+function houseDetail(g,i,j){const r=hs(i,j,21);if(r<.5)ab(g,.12,.06,.12,0x3f9a4a,-.36,.27,.38);if(r>.94){const m=mkMoto();m.scale.setScalar(1.1);m.position.set(.34,.22,.36);m.rotation.y=r*6;g.add(m)}}
+const kT=new THREE.CylinderGeometry(.04,.04,.5,6),kC=new THREE.SphereGeometry(.2,6,4),tT=new THREE.CylinderGeometry(.05,.05,1,6),tC=new THREE.IcosahedronGeometry(.35,0);
+function lean(t,i,j){const g=new THREE.Group(),r=hs(i,j,3),r2=hs(i,j,9);
+ if(t==='kebun'){bx(g,.96,.04,.96,0x7a8f3a,0,.22,0);for(const[x,z]of[[-.25,-.25],[.25,-.1],[-.1,.28]]){const a=new THREE.Mesh(kT,mat(0x6a4a2a));a.position.set(x,.47,z);a.castShadow=true;g.add(a);const c=new THREE.Mesh(kC,mat(0x2f8a3a));c.position.set(x,.78,z);c.scale.y=.45;c.castShadow=true;g.add(c)}}
+ else if(t==='sawah'){bx(g,.96,.06,.96,0x9cc24a,0,.23,0);for(let k=0;k<3;k++)bx(g,.9,.05,.16,r>.5?0x62a83a:0x7fbf45,0,.27,-.3+k*.3)}
+ else{const h=.4+r*.3,a=new THREE.Mesh(tT,mat(0x6a4a2a));a.scale.y=h;a.position.y=.2+h/2;a.castShadow=true;g.add(a);const c=new THREE.Mesh(tC,mat(r2>.5?0x4aa83a:0x6cc04a));c.scale.setScalar(.85+r*.3);c.position.y=.2+h+.1;c.castShadow=true;g.add(c)}
+ g.position.set(i+.5,0,j+.5);return g}
+const mk3=mk;mk=(t,i,j)=>{if(t==='kebun'||t==='sawah'){const g=new THREE.Group();g.position.set(i+.5,0,j+.5);return g}if(t==='tree')return lean(t,i,j);if(t==='pabrik')return factoryMesh(i,j);if(t==='terminal')return termMesh(i,j);const g=mk3(t,i,j);if(t==='house')houseDetail(g,i,j);return g};
+// ---- perluasan wilayah (peta 56x56): dusun timur + kompleks terminal
+let deco=null;
+const g3=genInit;genInit=()=>{if(deco){S.remove(deco);deco=null}g3();
+
+ const put=(i,j,t)=>{if(i<0||j<0||i>=N||j>=N||W[i][j])return;set(i,j,t)};
+ for(let z=6;z<=N-8;z++)put(42,z,'road');for(const z of[11,23])for(let x=34;x<=52;x++)put(x,z,'road');for(const x of[36,48])for(let z=11;z<=23;z++)put(x,z,'road');for(let x=38;x<=46;x++){put(x,14,'road');put(x,20,'road')}
+ for(let z=0;z<N;z++)if(G[42][z]==='road'&&!RM[42][z]){RM[42][z]=true;mainVis(42,z)}
+ put(41,18,'terminal');put(43,18,'market');put(41,16,'halte');put(43,16,'halte');for(const[x,z]of[[40,18],[44,18],[40,16],[44,16]])put(x,z,'parkir');for(const[x,z]of[[45,16],[39,16],[45,18],[39,18]])put(x,z,'shop');
+ for(const[x,z,t]of[[38,12,'school'],[37,22,'posyandu'],[44,13,'masjid'],[47,12,'paud'],[46,22,'serbaguna'],[35,18,'sampah'],[50,16,'air'],[34,16,'koperasi'],[49,18,'bengkel']])put(x,z,t);
+ for(let i=33;i<=53;i++)for(let j=9;j<=25;j++){if(W[i][j]||![null,'tree'].includes(G[i][j])||!near(i,j)||hs(i,j,11)>.85)continue;set(i,j,'house')}
+ for(const x of[36,39,45,48,51])for(const z of[16,18]){if(!G[x][z])put(x,z,'lampu')}
+ const zt=t=>t==='house'?'res':['shop','market','koperasi','bengkel'].includes(t)?'mix':['terminal','halte','parkir','lampu'].includes(t)?'pub':ZT[t];
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j];if(t&&t!=='road'&&!Z[i][j])setZone(i,j,zt(t))}
+ deco=new THREE.Group();const pm_=new THREE.MeshLambertMaterial({color:0x7a5a3a}),wm=new THREE.LineBasicMaterial({color:0x222222});let prev=null;
+ for(let x=3;x<N;x+=6){if(W[x][16]){prev=null;continue}const y=ht(x,16),p=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,.9,6),pm_);p.position.set(x+.5,.65+y,16.9);deco.add(p);const arm=new THREE.Mesh(new THREE.BoxGeometry(.4,.03,.03),pm_);arm.position.set(x+.5,1.08+y,16.9);deco.add(arm);
+  const pt_=new THREE.Vector3(x+.5,1.08+y,16.9);if(prev)deco.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([prev,pt_]),wm));prev=pt_}
+ S.add(deco);recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[];lvl=calcLv()};
+// ---- satu kawasan industri (selatan desa, akses lewat jalan utama)
+const gI=genInit;genInit=()=>{gI();const put=(i,j,t)=>{if(i<0||j<0||i>=N||j>=N||W[i][j])return;set(i,j,t)};
+ for(let x=22;x<=37;x++){put(x,34,'road');RM[x][34]=true;mainVis(x,34)}
+ for(const x of[25,30,35])put(x,33,'pabrik');for(const x of[24,26,27,28,29,31,32,33])put(x,33,'gudang');
+ for(const x of[24,25,26,27,29,30,31,32,33])put(x,35,'gudang');for(const x of[28,34,35,36])put(x,35,'parkir');for(const x of[23,28,34])put(x,33,'lampu');
+ for(let i=23;i<=37;i++)for(let j=32;j<=36;j++){const t=G[i][j];if(t&&t!=='road')setZone(i,j,t==='lampu'||t==='parkir'?'pub':'ind')}
+ recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[];lvl=calcLv()};
+// ---- rumah disebarkan: pita di sepanjang jalan utama + dusun-dusun kecil
+const gH=genInit;genInit=()=>{gH();
+ const ex=(i,j)=>i>=22&&i<=38&&j>=31&&j<=37,free=(i,j)=>i>=0&&j>=0&&i<N&&j<N&&!W[i][j]&&!ex(i,j)&&[null,'tree','sawah','kebun'].includes(G[i][j]);
+ const rr=(i,j,br)=>{if(i<0||j<0||i>=N||j>=N)return;if(W[i][j]){if(br)set(i,j,'road');return}if(free(i,j)||G[i][j]==='house')set(i,j,'road')};
+ const home=(i,j)=>{set(i,j,'house');setZone(i,j,'res')};
+ for(let x=0;x<N;x++)for(const dz of[-1,1])if(free(x,17+dz)&&hs(x,17+dz,51)<.26)home(x,17+dz);
+ for(let z=4;z<N;z++)for(const dx of[-1,1])if(free(22+dx,z)&&hs(22+dx,z,52)<.26)home(22+dx,z);
+ for(let z=6;z<=48;z++)for(const dx of[-1,1])if(free(42+dx,z)&&hs(42+dx,z,53)<.26)home(42+dx,z);
+ const DS=[[14,1,10,6,0,[]],[26,1,9,6,1,[[24,3,26,3]]],[44,1,10,6,2,[[42,7,44,7]]],[12,40,9,8,3,[]],[24,40,10,8,4,[[22,44,24,44]]],[44,38,9,9,5,[[42,42,44,42]]],[0,11,5,12,6,[]],[0,38,5,8,7,[[5,43,12,43,true]]]];
+ DS.forEach(([x0,z0,w,h,k,links])=>{for(let x=x0;x<=x0+w;x++){rr(x,z0);rr(x,z0+h)}for(let z=z0;z<=z0+h;z++){rr(x0,z);rr(x0+w,z)}
+  const mx=x0+(w>>1),mz=z0+(h>>1);for(let x=x0;x<=x0+w;x++)rr(x,mz);for(let z=z0;z<=z0+h;z++)rr(mx,z);
+  for(const[a,b,c,d,br]of links){for(let x=Math.min(a,c);x<=Math.max(a,c);x++)for(let z=Math.min(b,d);z<=Math.max(b,d);z++)rr(x,z,br)}
+  for(let i=x0-1;i<=x0+w+1;i++)for(let j=z0-1;j<=z0+h+1;j++)if(free(i,j)&&near(i,j)&&hs(i,j,41+k)<.62)home(i,j);
+  const fs=['masjid',k%2?'school':'posyandu','shop','shop',k%2?'air':'sampah'];[[mx-1,mz-1],[mx+1,mz-1],[mx-1,mz+1],[mx+1,mz+1],[mx+2,mz-1]].forEach(([i,j],n)=>{if(i>=0&&j>=0&&i<N&&!W[i][j]&&G[i][j]!=='road'){set(i,j,fs[n]);setZone(i,j,fs[n]==='shop'?'mix':'pub')}})});
+ for(let j=8;j<=30;j++)for(let i=1;i<N;i++)if(W[i-1][j]&&!W[i][j]&&free(i,j)&&hs(i,j,61)<.8)set(i,j,'drainase');
+ recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[];lvl=calcLv()};
+// ---- lahan kosong -> sawah, kebun sawit, kebun karet (instancing)
+const gPl=new THREE.BoxGeometry(.96,.05,.96),gRow=new THREE.BoxGeometry(.9,.05,.16),gTr=new THREE.CylinderGeometry(.035,.05,1,6),gCr=new THREE.SphereGeometry(.17,6,5),gCp=new THREE.SphereGeometry(1,6,4).scale(.22,.1,.22);
+const IMB={};function bucket(geo,col,cap){const k=geo.uuid+col;if(!IMB[k]){const m=new THREE.InstancedMesh(geo,new THREE.MeshLambertMaterial({color:col}),cap);m.frustumCulled=false;m.count=0;S.add(m);IMB[k]={n:0,im:m}}return IMB[k]}
+let landDirty=true;
+function rebuildLand(){const m=new THREE.Matrix4(),q=new THREE.Quaternion(),pp=new THREE.Vector3(),sc=new THREE.Vector3();for(const k in IMB)IMB[k].n=0;let np=0,nt=0;
+ const put=(geo,col,x,y,z,sy)=>{const e=bucket(geo,col,N*N*4);pp.set(x,y,z);sc.set(1,sy,1);m.compose(pp,q,sc);e.im.setMatrixAt(e.n++,m)};
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const t=G[i][j];if(t!=='sawah'&&t!=='kebun')continue;const y=ht(i,j),r=hs(i,j,3),cx=i+.5,cz=j+.5;
+  if(t==='sawah'){np++;put(gPl,r>.5?0xa8d05c:0xb4d868,cx,.23+y,cz,1.2);for(let k=0;k<3;k++)put(gRow,r>.5?0x6fb843:0x8ccf50,cx,.27+y,cz-.3+k*.3,1)}
+  else{np++;const rub=r>.55;put(gPl,rub?0xa6cc62:0x93c957,cx,.22+y,cz,.8);const pts=rub?[[-.25,-.25],[.25,-.25],[-.25,.25],[.25,.25]]:[[-.25,-.25],[.25,-.1],[-.1,.28]];
+   for(const[a,b]of pts){const h=rub?.42:.5;nt++;put(gTr,rub?0x9a7a5a:0x7a5a3a,cx+a,.2+y+h/2,cz+b,h);if(rub)put(gCr,0x7cc54c,cx+a,.2+y+h+.04,cz+b,1);else put(gCp,0x45a640,cx+a,.2+y+h+.2,cz+b,1)}}}
+ for(const k in IMB){IMB[k].im.count=IMB[k].n;IMB[k].im.instanceMatrix.needsUpdate=true}return[np,nt]}
+// ---- layer GIS: mesh berwarna vertex (tanpa instanceColor)
+const ovG=new THREE.BufferGeometry(),ovP=new Float32Array(N*N*12),ovC=new Float32Array(N*N*12),ovI=[];for(let k=0;k<N*N;k++){const b=k*4;ovI.push(b,b+1,b+2,b,b+2,b+3)}
+ovG.setAttribute('position',new THREE.BufferAttribute(ovP,3));ovG.setAttribute('color',new THREE.BufferAttribute(ovC,3));ovG.setIndex(ovI);
+const ov2=new THREE.Mesh(ovG,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.72,depthWrite:false,side:THREE.DoubleSide}));ov2.frustumCulled=false;ov2.visible=false;S.add(ov2);S.remove(ov);
+drawLayer=function(){if(LYk==='off'){ov2.visible=false;return}FL=facL();const f=LY[LYk].f,c=new THREE.Color();let n=0;
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++,n++){const col=f(i,j),o=n*12,y=col?.3+ht(i,j):-50;if(col){c.set(col)}
+  const xs=[i,i+1,i+1,i],zs=[j,j,j+1,j+1];for(let k=0;k<4;k++){ovP[o+k*3]=xs[k];ovP[o+k*3+1]=y;ovP[o+k*3+2]=zs[k];if(col){ovC[o+k*3]=c.r;ovC[o+k*3+1]=c.g;ovC[o+k*3+2]=c.b}}}
+ ovG.attributes.position.needsUpdate=true;ovG.attributes.color.needsUpdate=true;ov2.visible=true};
+const rc9=recalc;recalc=()=>{rc9();stat.conn=(X.conn||100)/100};
+(function lpl(){requestAnimationFrame(lpl);if(landDirty){landDirty=false;rebuildLand()}})();
+const g4=genInit;genInit=()=>{g4();
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){if(W[i][j]||G[i][j])continue;const low=dwf(i,j)<=5||E[i][j]<emin+1;set(i,j,(low||hs(i,j,31)<.38)?'sawah':'kebun');if(!Z[i][j])setZone(i,j,'agr')}
+ recalc();pop=Math.round(stat.cap*.85);recalc();B0={...cnt,pop};done=[];LV.forEach((x,k)=>x[0]=Math.round(B0.pop*[0,1.1,1.3,1.6,2][k]));lvl=calcLv();landDirty=true};
+const rc7=recalc;recalc=()=>{rc7();X.flood=clamp(X.flood+(cnt.sawah+cnt.kebun)/Math.max(1,N*N-document.W_n)*16)};
+MS[9]=['Seimbangkan: EQI \u2265 80, anggaran > 10.000, genangan < 35',()=>stat.eqi>=80&&budget>10000&&X.flood<35];
+Object.assign(D.gudang,{inc:6,up:6.5});Object.assign(D.pabrik,{inc:12,up:9});
+const rc8=recalc;recalc=()=>{rc8();const g=cnt.gudang,b=cnt.pabrik;X.air=clamp(X.air+g*2-b*3);X.wq=clamp(X.wq+g*2-b*2);stat.eqi=clamp(stat.eqi+g*1-b*1.5+8)};
+LV[1][0]=1000;LV[2][0]=1400;LV[3][0]=1900;LV[4][0]=2500;
+AC[0]=['\ud83c\udfd8\ufe0f Kampung Padat','tambah 100 rumah',()=>cnt.house>=B0.house+100];AC[1]=['\ud83e\uddfa Pasar Ramai','tambah 1 pasar',()=>cnt.market>=B0.market+1];AC[2]=['\ud83d\udcda Melek Huruf','tambah 2 sekolah/PAUD',()=>cnt.school+cnt.paud>=B0.school+B0.paud+2];AC[6]=['\ud83d\ude8c Jaringan Lengkap','tambah terminal, 2 halte, 5 lampu',()=>cnt.terminal>B0.terminal&&cnt.halte>=B0.halte+2&&cnt.lampu>=B0.lampu+5];
+MS[3]=['Air bersih: tambah 2 menara air, pasokan \u2265 kebutuhan',()=>cnt.air>=B0.air+2&&X.wsup>=X.wdem];
+MS[8]=['Penduduk naik 15% dan kesejahteraan \u2265 85',()=>pop>=B0.pop*1.15&&stat.happy>=85];
+MS[6]=['Transportasi: tambah 1 halte dan 1 terminal',()=>cnt.halte>B0.halte&&cnt.terminal>B0.terminal];
+// kompatibel dengan proyek lama (peta 34x34)
+const ap3=applyP;applyP=s=>{const pad=g=>Array.from({length:N},(_,i)=>Array.from({length:N},(_,j)=>g&&g[i]&&g[i][j]!==undefined?g[i][j]:null));const s2={...s,G:pad(s.G),Z:pad(s.Z)};if(s.x&&s.x.E&&s.x.E.length!==N)s2.x={...s.x,E:E0.map((r,i)=>r.map((v,j)=>s.x.E[i]&&s.x.E[i][j]!==undefined?s.x.E[i][j]:v))};ap3(s2)};
+// ---- pelajaran geografi & panduan fungsi
+const st8=document.createElement('style');st8.textContent='.md{position:fixed;left:50%;top:7%;transform:translateX(-50%);width:min(680px,92%);max-height:84%;overflow:auto;padding:16px 20px;z-index:40;line-height:1.5}.md h3{margin:0 0 6px}.md .bt{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center}.md .q button{display:block;width:100%;text-align:left;margin:3px 0}.md details{margin:4px 0;border:1px solid var(--bd);border-radius:8px;padding:4px 8px}.md summary{cursor:pointer;font-weight:600}.md .nt{background:var(--bd);border-radius:8px;padding:6px 10px;margin:8px 0;font-size:12px}.md ul{margin:4px 0;padding-left:20px}';document.head.appendChild(st8);
+const LP=[['\ud83d\udccd 1. Mengenal Lokasi',"<p><b>Desa Sei Mencirim</b> berada di Kecamatan Sunggal, Kabupaten Deli Serdang, Sumatera Utara, di wilayah yang berbatasan dengan Kota Medan. Kawasan ini termasuk <b>dataran rendah</b> di pesisir timur Sumatera. Kata <i>sei</i> dalam bahasa Melayu berarti sungai.</p><p>Letak geografis menentukan fungsi wilayah. Tanah yang relatif datar dan dekat air cocok untuk <b>permukiman</b>, <b>sawah</b>, dan <b>perkebunan</b>, sedangkan kedekatan dengan kota besar mendorong tumbuhnya <b>perdagangan</b> dan <b>transportasi</b>.</p><p><b>Tugasmu:</b> mengelola miniatur desa ini agar berkembang secara seimbang.</p>"],
+['\ud83d\uddfa\ufe0f 2. Membaca Peta: Elevasi dan Lereng',"<p><b>Elevasi</b> adalah ketinggian tempat diukur dari permukaan laut, dengan satuan <b>mdpl</b> (meter di atas permukaan laut). Dataran rendah umumnya berada pada ketinggian di bawah sekitar 200 mdpl.</p><p><b>Kemiringan lereng</b> dinyatakan dalam persen: semakin besar angkanya, semakin curam. Lahan yang landai lebih mudah dibangun, tetapi air mengalir lambat sehingga rawan tergenang.</p><p><b>DEM</b> (Digital Elevation Model) adalah data ketinggian digital yang dipakai untuk membuat peta topografi. Di game ini elevasi memakai <b>model ilustratif 20\u201325 mdpl</b>, bukan DEM resmi.</p><p><b>Coba:</b> buka <i>Layer GIS \u2192 Elevasi</i> dan <i>Kemiringan lereng</i>, lalu ubah terrain dengan alat Naikkan atau Turunkan tanah. 1 sel di peta \u2248 25 \u00d7 25 meter.</p>"],
+['\ud83c\udf0a 3. Sungai, Drainase, dan Banjir',"<p>Hujan yang jatuh ke tanah sebagian <b>meresap</b> dan sebagian menjadi <b>limpasan permukaan</b>. Sawah, kebun, taman, dan pohon membantu meresapkan air. Jalan dan atap yang menutup tanah membuat air lebih cepat mengalir ke tempat rendah.</p><p><b>Drainase</b> menyalurkan air ke sungai, sedangkan <b>sempadan sungai</b> (jalur di tepi sungai) dijaga agar sungai tidak menyempit. Wilayah rendah yang padat bangunan lebih mudah <b>tergenang</b>.</p><p><b>Coba:</b> lihat layer <i>Potensi genangan</i>, bangun beberapa <i>Drainase</i>, dan pertahankan ruang hijau. Perhatikan indikator Potensi genangan di panel kanan. Angkanya indeks sederhana, bukan prakiraan banjir resmi.</p>"],
+['\ud83c\udfd8\ufe0f 4. Pola Permukiman dan Tata Guna Lahan',"<p>Permukiman desa di Indonesia sering berpola <b>mengelompok</b> (memusat) atau <b>memanjang mengikuti jalan dan sungai</b>, dengan pertanian di bagian luar. Fasilitas umum seperti balai desa, pasar, sekolah, dan tempat ibadah biasanya berada di pusat aktivitas.</p><p><b>Tata guna lahan</b> adalah pemanfaatan lahan untuk permukiman, perdagangan, industri, pertanian, fasilitas umum, atau ruang hijau. <b>Zonasi</b> mengatur peruntukan itu agar kegiatan yang saling mengganggu tidak berdekatan.</p><p><b>Coba:</b> aktifkan <i>Lapisan Zona</i>, cat zona dengan alat zona, lalu lihat diagram penggunaan lahan di panel kanan. Pabrik tidak bisa dibangun di zona permukiman.</p>"],
+['\ud83d\ude8c 5. Transportasi dan Aksesibilitas',"<p>Jalan dibedakan menurut fungsinya: <b>arteri</b>, <b>kolektor</b>, <b>lokal</b>, dan <b>lingkungan</b> (termasuk gang). Jalan utama membawa lebih banyak kendaraan, sedangkan gang melayani rumah-rumah.</p><p><b>Aksesibilitas</b> adalah kemudahan mencapai suatu tempat, dan <b>konektivitas</b> adalah seberapa terhubung jaringan jalannya. <b>Terminal</b> dan <b>halte</b> menjadi simpul angkutan umum yang mengurangi kemacetan.</p><p><b>Coba:</b> amati motor, mobil, angkot, dan pejalan kaki di jalan, lalu tambah halte, parkir, dan jalan utama untuk menurunkan kemacetan.</p>"],
+['\u2696\ufe0f 6. Pembangunan Berkelanjutan',"<p>Wilayah yang baik tumbuh secara <b>ekonomi</b>, <b>sosial</b>, dan <b>lingkungan</b> sekaligus. Industri menambah pekerjaan tetapi dapat mencemari. Ruang hijau menjaga kualitas lingkungan tetapi tidak langsung menghasilkan pendapatan.</p><p>Di game ini kamu akan melihat <b>Indeks Kualitas Lingkungan</b>, anggaran, kesejahteraan, dan kebutuhan penduduk. Kerjakan <b>misi</b> dan coba <b>kebijakan</b>; lihat dampaknya sebelum menerapkannya.</p><p>Siap menguji pemahamanmu dengan kuis singkat?</p>"]];
+const QZ=[['Apa arti satuan \u201cmdpl\u201d?',['meter di atas permukaan laut','meter dari pusat desa','massa jenis per liter'],0,'mdpl = meter di atas permukaan laut.'],['Jika lahan tertutup bangunan dan jalan makin luas tanpa resapan, apa yang cenderung terjadi?',['Limpasan dan potensi genangan meningkat','Air tanah selalu bertambah','Banjir tidak mungkin terjadi'],0,'Permukaan kedap air membuat air meresap lebih sedikit dan mengalir lebih cepat ke tempat rendah.'],['Bagaimana pola permukiman Sei Mencirim di game ini?',['Mengelompok dan mengikuti jaringan jalan','Tersebar acak di seluruh wilayah','Hanya di tengah sawah'],0,'Permukiman desa umumnya mengelompok dengan pertanian di bagian luar.']];
+const ls=document.createElement('div');ls.id='ls';ls.className='pn md';ls.style.display='none';document.body.appendChild(ls);
+function endLesson(){ls.style.display='none';try{localStorage.setItem('gp_lesson','1')}catch(e){}}
+function lesson(k){ls.style.display='block';ls.scrollTop=0;const n=LP.length;
+ if(k<n){ls.innerHTML=`<h3>${LP[k][0]}</h3>${LP[k][1]}<div class=\"nt\">Materi pembelajaran. Angka dan peta di game adalah DATA SIMULASI, bukan data resmi.</div><div class=\"bt\"><button id=\"lpv\" ${k?'':'disabled'}>\u25c0 Sebelumnya</button><span style=\"flex:1;text-align:center;color:var(--mu)\">${k+1} / ${n+1}</span><button id=\"lnx\" class=\"on\">Lanjut \u25b6</button><button id=\"lsk\">Lewati</button></div>`;$('lpv').onclick=()=>lesson(k-1);$('lnx').onclick=()=>lesson(k+1);$('lsk').onclick=endLesson}
+ else{let sc=0,dn_=0;ls.innerHTML='<h3>\ud83d\udcdd Kuis Singkat</h3>'+QZ.map((q,qi)=>`<div class=\"q\" id=\"q${qi}\"><b>${qi+1}. ${q[0]}</b>${q[1].map((o,oi)=>`<button data-o=\"${oi}\">${o}</button>`).join('')}<div class=\"ex\" style=\"color:var(--mu);font-size:12px\"></div></div>`).join('')+'<div id=\"qs\" style=\"margin-top:6px\"></div><div class=\"bt\"><button id=\"lpv\">\u25c0 Materi</button><span style=\"flex:1\"></span><button id=\"lgo\" class=\"on\">\ud83c\udfae Mulai Bermain</button></div>';
+  QZ.forEach((q,qi)=>{const box=$('q'+qi);box.querySelectorAll('button').forEach(b=>b.onclick=()=>{if(box.dataset.d)return;box.dataset.d=1;dn_++;const ok=+b.dataset.o===q[2];if(ok)sc++;b.style.background=ok?'#2f8f5b':'#d33';b.style.color='#fff';box.querySelector('.ex').textContent=(ok?'Benar. ':'Belum tepat. ')+q[3];$('qs').innerHTML=dn_===QZ.length?`<b>Skor: ${sc} / ${QZ.length}</b>`:''})});
+  $('lpv').onclick=()=>lesson(n-1);$('lgo').onclick=endLesson}}
+const GD=[['\ud83c\udfae Kontrol dasar','<ul><li><b>Klik kiri</b>: menjalankan alat yang dipilih (geser untuk melukis jalan, sawah, atau zona).</li><li><b>Klik kanan + geser</b>: memutar kamera. <b>Shift + geser</b>: menggeser peta. <b>Roda mouse</b>: zoom.</li><li>Arahkan kursor ke sel untuk melihat info bangunan, zona, kapasitas, biaya, dan status jalan.</li></ul>'],
+['\ud83d\udd1d Topbar','<ul><li><b>Anggaran</b> (Rp juta, simulasi) dan tanggal simulasi.</li><li><b>\u23f8/\u25b6 dan 1x\u20138x</b>: jeda dan kecepatan waktu. 1 detik pada 1x = 1 hari simulasi.</li><li><b>Slider Pajak</b>: tarif pajak. Pajak tinggi menambah pendapatan tetapi menurunkan kesejahteraan.</li><li><b>Perbaiki Jalan</b>: memulihkan kualitas jalan yang menurun.</li><li><b>Simpan, Baru, Duplikat, Hapus, Kota Awal</b>: mengelola proyek. Daftar proyek ada di menu pilihan.</li><li><b>Lapisan Zona</b>, <b>Kebijakan</b>, <b>Laporan &amp; Ekspor</b>, <b>Belajar</b>, dan <b>Panduan</b>.</li></ul>'],
+['\ud83c\udfd7\ufe0f Alat bangun (sidebar kiri)','<ul><li><b>Pilih</b>: memutar kamera dengan klik kiri. <b>Ukur</b>: jarak, luas, jumlah bangunan, dan beda elevasi dua titik. <b>Bongkar</b>: menghapus dan mengembalikan 50% biaya.</li><li><b>Rumah</b>: menambah kapasitas penduduk (4 jiwa). Rumah tidak terhubung jalan hanya berkapasitas separuh.</li><li><b>Warung, Pasar, Koperasi, Bengkel</b>: membuka pekerjaan dan pendapatan. <b>Gudang dan Pabrik</b>: pekerjaan dan pendapatan tinggi, tetapi mencemari udara dan air. Letakkan jauh dari permukiman di zona industri.</li><li><b>Balai, Masjid, Sekolah, PAUD, Posyandu, Serbaguna</b>: layanan umum yang menaikkan kesejahteraan. <b>Menara air</b>: pasokan air bersih. <b>Sampah</b>: mengurangi beban sampah.</li><li><b>Sawah dan Kebun</b>: produksi dan pendapatan, serta resapan air. <b>Pohon dan Taman</b>: menaikkan kualitas lingkungan.</li><li><b>Jalan</b>, <b>Jalan Utama</b>, <b>Halte, Terminal, Parkir</b>, <b>Lampu</b>, <b>Trotoar</b>, dan <b>Drainase</b>: jaringan transportasi dan infrastruktur.</li><li><b>Naikkan, Turunkan, Ratakan tanah</b>: editor terrain. <b>Zona</b>: mengecat peruntukan lahan.</li></ul>'],
+['\ud83d\udcca Panel kanan (statistik)','<ul><li><b>Penduduk</b>: jumlah, kapasitas, rumah tangga, kepadatan, dan kesejahteraan.</li><li><b>Ekonomi</b>: pendapatan, biaya operasional, neraca per hari, pekerjaan, pengangguran.</li><li><b>Layanan dan akses</b>: pendidikan, kesehatan, air bersih, dan bangunan terhubung jalan.</li><li><b>Lingkungan</b>: Indeks Kualitas Lingkungan (EQI), udara, air, sampah, potensi genangan, dan energi.</li><li><b>Transportasi</b>: konektivitas, aksesibilitas, kemacetan, kualitas jalan, dan waktu tempuh.</li><li><b>Tata guna lahan</b>, <b>Zonasi</b>, <b>Tren</b>, <b>Event</b>, dan <b>Misi</b>.</li></ul>'],
+['\ud83d\uddfa\ufe0f Layer GIS dan analisis','<ul><li>Pilih satu dari 13 layer: elevasi, topografi, kemiringan, penggunaan lahan, kepadatan penduduk, jalan, sungai, jangkauan fasilitas, pertanian, industri, genangan, dan kesesuaian lahan.</li><li>Panel menampilkan legenda, skala, luas lahan, panjang jalan, kepadatan, dan perubahan lahan dibanding kondisi awal.</li><li>Mode terrain (Alami, Datar, \u00d72) mengubah tampilan relief.</li></ul>'],
+['\ud83c\udfc5 Kebijakan, misi, dan laporan','<ul><li><b>Kebijakan</b>: tabel dampak sebelum dan sesudah ditampilkan sebelum kamu menerapkannya.</li><li><b>Level desa, misi, dan pencapaian</b> memberi hadiah anggaran.</li><li><b>Laporan &amp; Ekspor</b>: laporan otomatis, tangkapan PNG, dan GeoJSON.</li></ul>']];
+const gd=document.createElement('div');gd.id='gd';gd.className='pn md';gd.style.display='none';document.body.appendChild(gd);
+gd.innerHTML='<h3>\ud83d\udcd6 Panduan Fungsi</h3>'+GD.map((s,k)=>`<details ${k===0?'open':''}><summary>${s[0]}</summary>${s[1]}</details>`).join('')+'<div class=\"bt\"><button id=\"gdx\">Tutup</button></div>';$('gdx').onclick=()=>gd.style.display='none';
+const hb=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;$('top').insertBefore(b,$('sv'));return b};hb('\ud83d\udcd8 Belajar',()=>lesson(0));hb('\ud83d\udcd6 Panduan',()=>{gd.style.display='block'});
+// bayangan statis: dihitung ulang hanya saat dunia berubah
+R.shadowMap.autoUpdate=false;const fm_=['sawah','kebun'];const s3=set;set=(i,j,t)=>{const o=G[i][j];s3(i,j,t);R.shadowMap.needsUpdate=true;if(fm_.includes(t)||fm_.includes(o))landDirty=true};const bt3=buildTerrain;buildTerrain=()=>{bt3();landDirty=true;R.shadowMap.needsUpdate=true};const ah3=applyH;applyH=()=>{ah3();landDirty=true;R.shadowMap.needsUpdate=true};$('gq').addEventListener('change',()=>{R.shadowMap.needsUpdate=true});
+// bayangan: mati secara bawaan (opsional di panel Kebijakan)
+let shOn=false;sun.castShadow=false;sun.shadow.bias=-.0006;sun.shadow.normalBias=.03;
+const applySh=()=>{const on=shOn&&$('gq').value!=='low';sun.castShadow=on;R.shadowMap.enabled=on;S.traverse(o=>{if(o.material)o.material.needsUpdate=true});R.shadowMap.needsUpdate=true};
+$('gq').onchange=()=>{const v=$('gq').value;R.setPixelRatio(v==='low'?1:Math.min(devicePixelRatio,v==='high'?2:1.5));const s=v==='high'?2048:1024;if(sun.shadow.mapSize.x!==s){sun.shadow.mapSize.set(s,s);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}rs();applySh()};
+p5.insertAdjacentHTML('beforeend','<br><label><input type="checkbox" id="shd"> bayangan (lebih berat)</label>');$('shd').onchange=()=>{shOn=$('shd').checked;applySh()};
+// mulai ulang dunia dengan wilayah baru
+pm.style.display='none';let seenL=false;try{seenL=localStorage.getItem('gp_lesson')}catch(e){}
+if(P.cur&&P.list[P.cur])loadP(P.cur);else resetCity();lvl=calcLv();cu();R.shadowMap.needsUpdate=true;if(!seenL)lesson(0);
+
+</script></body></html>

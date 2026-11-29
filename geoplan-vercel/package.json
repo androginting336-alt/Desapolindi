@@ -1,0 +1,10 @@
+{
+  "name": "geoplan-sei-mencirim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GEO PLAN - simulasi geografi 3D (prototipe statis, DATA SIMULASI)",
+  "scripts": {
+    "dev": "npx --yes serve . -l 3000",
+    "start": "npx --yes serve . -l 3000"
+  }
+}
